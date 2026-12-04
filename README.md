@@ -7,6 +7,7 @@ The launcher label is **Cameras**. It works with Reolink, Provision-ISR, Hikvisi
 - Opens straight to the camera grid. The home screen has just two buttons:
   - **Grid** steps through 1, 2×2, 3×3, 4×4, 6×6, 8×8, 12×12 and 16×16, and the TV remembers the choice.
   - **Settings**.
+- **Fit cameras to the screen** (Settings → Picture and tour, on by default): when a page has fewer cameras than the grid has squares, the empty squares disappear and the cameras grow to fill the screen. For example, 7 cameras on 8×8 show as rows of 3, 2 and 2. A full page looks the same as the normal grid.
 - Click a camera to open it full screen. In full screen, Left/Right switch cameras and Back returns to the grid. OK shows a small bar with Zoom +, Zoom −, Sound and Snapshot (when zoomed in, the arrows move the picture).
 - Grids play each camera's sub stream; full screen plays the main stream.
 - **Big grids:** a TV can only decode a limited number of live streams at once (Settings → Picture and tour → *Most cameras playing at once*, default 9). When a page has more cameras than that, tiles show each camera's latest still picture. The live slots then work through the page a few cameras at a time, refreshing each still. The camera you've selected is always live. With the default limit, a full 8×8 page refreshes every camera about every 40 seconds.

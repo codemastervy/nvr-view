@@ -152,22 +152,32 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
             if (cams.isEmpty()) {
                 EmptyHome(cfg.nvrs.isEmpty(), source, onSetup = { nav.go(if (cfg.nvrs.isEmpty()) Route.Onboarding else Route.Cameras) })
             } else {
-                val gap = if (grid <= 4) 3.dp else 2.dp
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
-                    for (r in 0 until grid) {
-                        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                            for (c in 0 until grid) {
-                                val cam = pageCams.getOrNull(r * grid + c)
-                                Box(Modifier.weight(1f).fillMaxSize().background(Color(0xFF050506))) {
-                                    if (cam != null) key(cam.id) {
-                                        CameraTile(
-                                            cam, s, grid,
-                                            live = !rotating || cam.id in liveIds || cam.id == focusedId,
-                                            quiet = rotating,
-                                            modifier = (if (cam.id == focusTarget) Modifier.focusRequester(firstTile) else Modifier)
-                                                .onFocusChanged { if (it.isFocused || it.hasFocus) focusedId = cam.id },
-                                            onClick = { openFull(cam) },
-                                        )
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                    // Fit: only the cameras on this page, sized to fill the space. Otherwise a fixed n×n grid.
+                    val rows: List<Int> = if (s.fitGrid) LayoutOps.fitRows(pageCams.size, maxWidth.value, maxHeight.value)
+                        else List(grid) { grid }
+                    val dense = maxOf(rows.size, rows.maxOrNull() ?: 1)   // text sizes follow the busiest row
+                    val tileGrid = if (s.fitGrid) dense else grid
+                    val gap = if (tileGrid <= 4) 3.dp else 2.dp
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        var start = 0
+                        for (count in rows) {
+                            val rowStart = start
+                            start += count
+                            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                for (c in 0 until count) {
+                                    val cam = pageCams.getOrNull(rowStart + c)
+                                    Box(Modifier.weight(1f).fillMaxSize().background(Color(0xFF050506))) {
+                                        if (cam != null) key(cam.id) {
+                                            CameraTile(
+                                                cam, s, tileGrid,
+                                                live = !rotating || cam.id in liveIds || cam.id == focusedId,
+                                                quiet = rotating,
+                                                modifier = (if (cam.id == focusTarget) Modifier.focusRequester(firstTile) else Modifier)
+                                                    .onFocusChanged { if (it.isFocused || it.hasFocus) focusedId = cam.id },
+                                                onClick = { openFull(cam) },
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -89,6 +89,7 @@ fun DisplayScreen() {
             ChoiceItem("Home layout (shown when the app opens)", null, sources, LayoutOps.resolve(cfg, s.homeLayout), { it.name }) { src -> set { it.copy(homeLayout = src.key) } }
         }
         item { ChoiceItem("Default grid", "Bigger than the TV can play live? Still pictures refresh in turn.", LayoutOps.gridSizes, s.homeGrid, { LayoutOps.gridLabel(it) }) { g -> set { it.copy(homeGrid = g) } } }
+        item { ToggleItem("Fit cameras to the screen", "No empty squares: if a page has fewer cameras than the grid, they grow to fill it", s.fitGrid) { v -> set { it.copy(fitGrid = v) } } }
         item { ToggleItem("Fill the tile (crop)", "Off = show the whole picture with black bars", s.crop) { v -> set { it.copy(crop = v) } } }
         section("Tour mode")
         item { ToggleItem("Start with tour on", "Pages through cameras automatically. Play/Pause on the remote toggles it.", s.tourEnabled) { v -> set { it.copy(tourEnabled = v) } } }

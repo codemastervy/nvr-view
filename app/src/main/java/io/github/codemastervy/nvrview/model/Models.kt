@@ -85,6 +85,8 @@ data class Settings(
     val showStats: Boolean = false,
     val showStatusBanner: Boolean = true,
     val crop: Boolean = false,
+    /** No empty squares: the cameras on the page grow to fill the screen. */
+    val fitGrid: Boolean = true,
     val updateOwner: String = "",
     val updateRepo: String = "",
     val checkUpdatesOnLaunch: Boolean = true,

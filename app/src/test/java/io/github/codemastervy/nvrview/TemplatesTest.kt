@@ -81,3 +81,25 @@ class TemplatesTest {
         assertEquals("H.264", RtspProbe.codecFromSdp("m=video 0 RTP/AVP 96\na=rtpmap:96 H264/90000"))
     }
 }
+
+class FitLayoutTest {
+    private val w = 1920f
+    private val h = 1080f
+    private fun fit(n: Int) = io.github.codemastervy.nvrview.data.LayoutOps.fitRows(n, w, h)
+
+    @org.junit.Test fun fullPagesMatchTheNormalGrid() {
+        for (g in listOf(1, 2, 3, 4, 8)) org.junit.Assert.assertEquals(List(g) { g }, fit(g * g))
+    }
+
+    @org.junit.Test fun partialPagesHaveNoEmptySquares() {
+        for (n in 1..64) {
+            val rows = fit(n)
+            org.junit.Assert.assertEquals(n, rows.sum())
+            org.junit.Assert.assertTrue("rows differ by at most one for $n: $rows", rows.max() - rows.min() <= 1)
+            org.junit.Assert.assertEquals("fuller rows first for $n", rows.sortedDescending(), rows)
+        }
+        org.junit.Assert.assertEquals(listOf(3, 2, 2), fit(7))
+        org.junit.Assert.assertEquals(listOf(1), fit(1))
+        org.junit.Assert.assertEquals(listOf(2, 1), fit(3))
+    }
+}

@@ -29,6 +29,30 @@ object LayoutOps {
     val gridSizes = listOf(1, 2, 3, 4, 6, 8, 12, 16)
     const val MAX_GRID = 16
 
+    /**
+     * Fit layout: how many cameras go in each row so [n] cameras fill a [width]×[height] area with no empty squares.
+     * Picks the row count whose smallest camera picture (16:9, letterboxed) is largest; ties go to fewer rows.
+     * Fuller rows come first. A full n×n page gives n rows of n, the same as the normal grid.
+     */
+    fun fitRows(n: Int, width: Float, height: Float, aspect: Float = 16f / 9f): List<Int> {
+        if (n <= 0) return emptyList()
+        var best = listOf(n)
+        var bestScore = -1f
+        for (rows in 1..n) {
+            val base = n / rows
+            val extra = n % rows
+            val counts = List(rows) { if (it < extra) base + 1 else base }
+            val h = height / rows
+            val smallest = counts.minOf { k ->
+                val w = width / k
+                val vw = minOf(w, h * aspect)
+                vw * (vw / aspect)
+            }
+            if (smallest > bestScore * 1.0001f) { bestScore = smallest; best = counts }
+        }
+        return best
+    }
+
     fun gridLabel(n: Int) = if (n == 1) "Single" else "${n}×$n"
 
     /** Smallest offered grid that fits [count] cameras, capped at [max]. */
