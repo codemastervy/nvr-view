@@ -1,0 +1,2 @@
+# Copy to dev-stream.properties (git-ignored) for the Milestone 1 test build.
+url=rtsp://admin:PASSWORD@192.168.1.50:554/Preview_01_sub

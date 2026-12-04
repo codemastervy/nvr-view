@@ -1,0 +1,15 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.kotlin/
+# never commit signing material
+*.jks
+*.keystore
+signing.properties
+keystore.properties
+# local test stream (contains credentials)
+dev-stream.properties
