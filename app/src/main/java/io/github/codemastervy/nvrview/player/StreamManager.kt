@@ -95,6 +95,8 @@ class StreamEntry internal constructor(
     internal var starting: Job? = null
     internal var decodeFailures = 0
     internal var preferSoftware = false
+    /** The audio track was left out of the SDP (sound off); turning sound on needs a restart. */
+    internal var audioStripped = false
     val exoPlayer: ExoPlayer? get() = player
 
     fun bitmap(): Bitmap? = view?.takeIf { it.isAvailable }?.bitmap
@@ -173,6 +175,7 @@ class StreamManager(
     fun setAudio(e: StreamEntry, on: Boolean) {
         e.audio = on
         e.player?.volume = if (on) 1f else 0f
+        if (on && e.audioStripped && e.player != null) restart(e, "sound turned on")
     }
 
     /** Reload everything, e.g. after the config changed. */
@@ -225,8 +228,26 @@ class StreamManager(
                 scheduleRetry(e, msg, "unreachable", nvr)
                 return@launch
             }
+            // Recorders that leave the codec setup data out of the SDP: read it from the stream once.
+            withContext(Dispatchers.IO) { prepareSdp(url) }
+            if (e.refs == 0) return@launch
             createPlayer(e, cam, url)
         }
+    }
+
+    private val sdpChecked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Once per stream: if the SDP lacks codec setup data, read it from the video ([SpropProbe]). */
+    private fun prepareSdp(url: String) {
+        val key = SdpFixer.key(url)
+        if (key in sdpChecked) return
+        val d = io.github.codemastervy.nvrview.stream.RtspProbe.describe(url, 4000)
+        if (!d.ok) return
+        if (SpropProbe.needed(d.sdp)) {
+            AppLog.i("Stream", "SDP has no codec setup data; reading it from the stream")
+            SpropProbe.fetch(url)?.let { SdpFixer.learned[key] = it }
+        }
+        sdpChecked += key
     }
 
     private fun hostPort(url: String): Pair<String, Int> = runCatching {
@@ -260,7 +281,7 @@ class StreamManager(
         val source = RtspMediaSource.Factory()
             .setForceUseRtpTcp(cam.transport == Transport.TCP)
             .setTimeoutMs(8000)
-            .setSocketFactory(TimeoutSocketFactory)
+            .setSocketFactory(RtspFixSocketFactory(stripAudio = !e.audio).also { e.audioStripped = !e.audio })
             .setUserAgent("NVRView")
             .createMediaSource(MediaItem.fromUri(url))
         player.setMediaSource(source)
@@ -300,6 +321,10 @@ class StreamManager(
                 if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && !e.preferSoftware && ++e.decodeFailures >= 2) {
                     e.preferSoftware = true
                     AppLog.w("Stream", "${e.key}: hardware decoder keeps failing, switching to the software decoder")
+                }
+                val text = generateSequence(error as Throwable) { it.cause }.mapNotNull { it.message }.joinToString(" ")
+                if (Regex("sprop|missing attribute fmtp|profile-level-id", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+                    sdpChecked.remove(SdpFixer.key(url))   // look at the stream again on the next try
                 }
                 val plain = ErrorText.forPlayback(error)
                 val tech = ErrorText.technical(error)

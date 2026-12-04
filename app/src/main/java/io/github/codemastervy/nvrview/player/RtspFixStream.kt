@@ -7,14 +7,16 @@ import java.net.Socket
 /**
  * Repairs RTSP replies that Media3 refuses, without touching video data.
  *
- * Reolink recorders (BC Streaming Media) end some SDP lines with "\n\r" instead of "\r\n"
- * (seen on an RLN36: "a=framerate:25.000\n\ra=control:trackID=1"), and Media3 then rejects the
- * whole session as malformed. Over RTSP-over-TCP the same connection also carries binary
- * '$'-framed RTP packets, so this walks the stream message by message: binary frames pass
- * through byte for byte, and only text message bodies are fixed. The fix swaps bytes, so
- * Content-Length stays right.
+ * Over RTSP-over-TCP one connection carries both text replies and binary '$'-framed RTP packets, so this
+ * walks the stream message by message: binary frames pass through byte for byte; an SDP body (the DESCRIBE
+ * reply) goes through [SdpFixer] and its Content-Length is rewritten; other text bodies only get their
+ * line endings repaired. [requestUrl] gives the URL of the last DESCRIBE, to look up learned setup data.
  */
-class RtspFixStream(private val src: InputStream) : InputStream() {
+class RtspFixStream(
+    private val src: InputStream,
+    private val stripAudio: Boolean = false,
+    private val requestUrl: () -> String? = { null },
+) : InputStream() {
     private var buf = ByteArray(0)
     private var pos = 0
     private var rawLeft = 0
@@ -71,11 +73,25 @@ class RtspFixStream(private val src: InputStream) : InputStream() {
             if (head.size() > MAX_HEADER) return head.toByteArray()   // not RTSP after all: pass it on as is
         }
         val headBytes = head.toByteArray()
-        val length = Regex("""(?im)^content-length:\s*(\d+)""").find(String(headBytes, Charsets.ISO_8859_1))?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val headText = String(headBytes, Charsets.ISO_8859_1)
+        val length = LENGTH.find(headText)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         if (length <= 0 || length > MAX_BODY) return headBytes
         val body = ByteArray(length)
         var got = 0
         while (got < length) { val n = src.read(body, got, length - got); if (n < 0) break; got += n }
+        val bodyText = String(body, 0, got, Charsets.ISO_8859_1)
+        if (bodyText.trimStart().startsWith("v=")) {
+            val fixed = runCatching {
+                val r = SdpFixer.fix(bodyText, stripAudio, requestUrl()?.let { SdpFixer.learned[SdpFixer.key(it)] })
+                if (r.changes.isNotEmpty()) io.github.codemastervy.nvrview.data.AppLog.i("Stream", "Fixed the stream description: ${r.changes.joinToString(", ")}")
+                r.sdp
+            }.getOrNull()
+            if (fixed != null) {
+                val newBody = fixed.toByteArray(Charsets.ISO_8859_1)
+                val newHead = LENGTH.replace(headText) { "Content-Length: ${newBody.size}" }
+                return newHead.toByteArray(Charsets.ISO_8859_1) + newBody
+            }
+        }
         fixLineEndings(body, got)
         return headBytes + body.copyOf(got)
     }
@@ -83,6 +99,7 @@ class RtspFixStream(private val src: InputStream) : InputStream() {
     companion object {
         private const val MAX_HEADER = 64 * 1024
         private const val MAX_BODY = 1024 * 1024
+        private val LENGTH = Regex("""(?im)^content-length:[ \t]*(\d+)""")
 
         /** "\n\r" that isn't the end of "\r\n" becomes "\r\n" (in place; same length). */
         fun fixLineEndings(b: ByteArray, len: Int = b.size) {
@@ -96,22 +113,41 @@ class RtspFixStream(private val src: InputStream) : InputStream() {
     }
 }
 
+/** Remembers the URL of the last DESCRIBE written to the socket. */
+private class UrlSniffer(private val out: java.io.OutputStream) : java.io.OutputStream() {
+    @Volatile var lastDescribe: String? = null
+    private val line = StringBuilder()
+    override fun write(b: Int) { sniff(b); out.write(b) }
+    override fun write(b: ByteArray, off: Int, len: Int) { for (i in off until off + len) sniff(b[i].toInt() and 0xFF); out.write(b, off, len) }
+    override fun flush() = out.flush()
+    override fun close() = out.close()
+    private fun sniff(c: Int) {
+        if (c == '\n'.code) {
+            val l = line.toString().trim()
+            if (l.startsWith("DESCRIBE ")) lastDescribe = l.split(' ').getOrNull(1)
+            line.setLength(0)
+        } else if (line.length < 2048) line.append(c.toChar())
+    }
+}
+
 /** A socket whose input goes through [RtspFixStream]. */
-class RtspFixSocket : Socket() {
-    private val fixed by lazy { RtspFixStream(super.getInputStream()) }
+class RtspFixSocket(private val stripAudio: Boolean = false) : Socket() {
+    private val sniffer by lazy { UrlSniffer(super.getOutputStream()) }
+    private val fixed by lazy { RtspFixStream(super.getInputStream(), stripAudio) { sniffer.lastDescribe } }
     override fun getInputStream(): InputStream = fixed
+    override fun getOutputStream(): java.io.OutputStream = sniffer
 }
 
 /** Media3 RTSP socket factory: connect timeout plus [RtspFixSocket]. */
-object TimeoutSocketFactory : javax.net.SocketFactory() {
-    private const val TIMEOUT = 4000
-    override fun createSocket(): Socket = RtspFixSocket()
+class RtspFixSocketFactory(private val stripAudio: Boolean = false) : javax.net.SocketFactory() {
+    private val timeout = 4000
+    override fun createSocket(): Socket = RtspFixSocket(stripAudio)
     override fun createSocket(host: String, port: Int): Socket =
-        RtspFixSocket().apply { connect(InetSocketAddress(host, port), TIMEOUT) }
+        RtspFixSocket(stripAudio).apply { connect(InetSocketAddress(host, port), timeout) }
     override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): Socket =
-        RtspFixSocket().apply { bind(InetSocketAddress(localHost, localPort)); connect(InetSocketAddress(host, port), TIMEOUT) }
+        RtspFixSocket(stripAudio).apply { bind(InetSocketAddress(localHost, localPort)); connect(InetSocketAddress(host, port), timeout) }
     override fun createSocket(host: java.net.InetAddress, port: Int): Socket =
-        RtspFixSocket().apply { connect(InetSocketAddress(host, port), TIMEOUT) }
+        RtspFixSocket(stripAudio).apply { connect(InetSocketAddress(host, port), timeout) }
     override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): Socket =
-        RtspFixSocket().apply { bind(InetSocketAddress(localAddress, localPort)); connect(InetSocketAddress(address, port), TIMEOUT) }
+        RtspFixSocket(stripAudio).apply { bind(InetSocketAddress(localAddress, localPort)); connect(InetSocketAddress(address, port), timeout) }
 }

@@ -141,3 +141,85 @@ class RtspFixStreamTest {
         org.junit.Assert.assertArrayEquals(copy, b)
     }
 }
+
+class SdpFixerTest {
+    private val F = io.github.codemastervy.nvrview.player.SdpFixer
+    // The real description from a Reolink RLN36 (address changed), with its "\n\r" line endings.
+    private val reolink = "v=0\r\no=- 1795870824178348 1 IN IP4 10.0.0.4\r\ns=Session streamed by \"preview\"\r\ni=Preview_01_sub\r\nt=0 0\r\n" +
+        "a=tool:BC Streaming Media v2022.02.07\r\na=type:broadcast\r\na=control:*\r\na=range:npt=now-\r\n" +
+        "m=video 0 RTP/AVP 96\r\nc=IN IP4 0.0.0.0\r\nb=AS:500\r\na=rtpmap:96 H264/90000\r\n" +
+        "a=fmtp:96 packetization-mode=1;profile-level-id=640033;sprop-parameter-sets=Z2QAM6wVFKCgPZA=,aO48sA==\r\n" +
+        "a=framerate:25.000\n\ra=control:trackID=1\r\nm=audio 0 RTP/AVP 97\r\nc=IN IP4 0.0.0.0\r\nb=AS:256\r\n" +
+        "a=rtpmap:97 MPEG4-GENERIC/16000\r\na=fmtp:97 streamtype=5;profile-level-id=15;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1408; profile=1;\r\n" +
+        "a=framerate:25.000\n\ra=control:trackID=2\r\n"
+
+    @org.junit.Test fun reolinkLineEndingsAndAudio() {
+        val r = F.fix(reolink, stripAudio = true, params = null)
+        org.junit.Assert.assertFalse(r.sdp.contains("\n\r"))
+        org.junit.Assert.assertTrue(r.sdp.contains("a=framerate:25.000\r\na=control:trackID=1\r\n"))
+        org.junit.Assert.assertFalse(r.sdp.contains("m=audio"))
+        org.junit.Assert.assertTrue(r.sdp.contains("sprop-parameter-sets=Z2QAM6wVFKCgPZA=,aO48sA=="))
+        org.junit.Assert.assertFalse(r.needsParams)
+        // Sound on: the (valid) audio track stays.
+        org.junit.Assert.assertTrue(F.fix(reolink, stripAudio = false, params = null).sdp.contains("m=audio"))
+    }
+
+    private val noSprop = "v=0\r\ns=x\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1\r\na=control:track1\r\n"
+    private val params = io.github.codemastervy.nvrview.player.SdpFixer.VideoParams("H264", "Z2QAM6wVFKCgPZA=", "aO48sA==")
+
+    @org.junit.Test fun missingSpropIsFilledFromTheStream() {
+        org.junit.Assert.assertTrue(F.fix(noSprop, true, null).needsParams)
+        val r = F.fix(noSprop, true, params)
+        org.junit.Assert.assertFalse(r.needsParams)
+        org.junit.Assert.assertTrue(r.sdp, r.sdp.contains("a=fmtp:96 packetization-mode=1;sprop-parameter-sets=Z2QAM6wVFKCgPZA=,aO48sA==;profile-level-id=640033"))
+    }
+
+    @org.junit.Test fun missingFmtpLineIsAdded() {
+        val sdp = "v=0\r\ns=x\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=control:track1\r\n"
+        val r = F.fix(sdp, true, params)
+        org.junit.Assert.assertTrue(r.sdp, r.sdp.contains("a=rtpmap:96 H264/90000\r\na=fmtp:96 sprop-parameter-sets=Z2QAM6wVFKCgPZA=,aO48sA==;profile-level-id=640033\r\na=control:track1"))
+    }
+
+    @org.junit.Test fun profileLevelIdFromExistingSprop() {
+        val sdp = noSprop.replace("packetization-mode=1", "packetization-mode=1;sprop-parameter-sets=Z2QAM6wVFKCgPZA=,aO48sA==")
+        val r = F.fix(sdp, true, null)
+        org.junit.Assert.assertFalse(r.needsParams)
+        org.junit.Assert.assertTrue(r.sdp.contains("profile-level-id=640033"))
+    }
+
+    @org.junit.Test fun clockRangeBrokenAacAndMetadata() {
+        val sdp = "v=0\r\ns=x\r\nt=0 0\r\na=range:clock=20250319T200000Z-20250319T210000Z\r\n" +
+            "m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 sprop-parameter-sets=Z2QAM6wVFKCgPZA=,aO48sA==;profile-level-id=640033\r\n" +
+            "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=fmtp:97 streamtype=5;mode=AAC-hbr\r\n" +
+            "m=application 0 RTP/AVP 107\r\na=rtpmap:107 vnd.onvif.metadata/90000\r\n"
+        val r = F.fix(sdp, stripAudio = false, params = null)
+        org.junit.Assert.assertTrue(r.sdp.contains("a=range:npt=now-"))
+        org.junit.Assert.assertFalse(r.sdp.contains("m=audio"))
+        org.junit.Assert.assertFalse(r.sdp.contains("m=application"))
+        org.junit.Assert.assertTrue(r.sdp.contains("m=video"))
+    }
+
+    @org.junit.Test fun h265SetupData() {
+        val sdp = "v=0\r\ns=x\r\nt=0 0\r\nm=video 0 RTP/AVP 98\r\na=rtpmap:98 H265/90000\r\na=control:track1\r\n"
+        org.junit.Assert.assertTrue(F.fix(sdp, true, null).needsParams)
+        val r = F.fix(sdp, true, io.github.codemastervy.nvrview.player.SdpFixer.VideoParams("H265", "QgE=", "RAE=", "QAE="))
+        org.junit.Assert.assertTrue(r.sdp, r.sdp.contains("a=fmtp:98 sprop-vps=QAE=;sprop-sps=QgE=;sprop-pps=RAE="))
+    }
+
+    @org.junit.Test fun keyIgnoresCredentialsAndDefaultPort() {
+        org.junit.Assert.assertEquals(F.key("rtsp://10.0.0.5/chID=1&streamType=sub"), F.key("rtsp://admin:p%40ss@10.0.0.5:554/chID=1&streamType=sub"))
+    }
+
+    @org.junit.Test fun nalCollectorFindsParameterSets() {
+        val c = io.github.codemastervy.nvrview.player.SpropProbe.NalCollector(hevc = false)
+        val sps = byteArrayOf(0x67, 0x64, 0x00, 0x33, 0x11); val pps = byteArrayOf(0x68, 0x2E, 0x3C)
+        // STAP-A carrying SPS and PPS
+        c.payload(byteArrayOf(0x78, 0, sps.size.toByte()) + sps + byteArrayOf(0, pps.size.toByte()) + pps)
+        org.junit.Assert.assertTrue(c.complete())
+        // FU-A fragments rebuild the NAL header
+        val f = io.github.codemastervy.nvrview.player.SpropProbe.NalCollector(hevc = false)
+        f.payload(byteArrayOf(0x7C, (0x80 or 7).toByte(), 0x64, 0x00)); f.payload(byteArrayOf(0x7C, (0x40 or 7).toByte(), 0x33, 0x11))
+        f.payload(pps)
+        org.junit.Assert.assertEquals("Z2QAMxE=", f.params()?.sps)
+    }
+}

@@ -137,6 +137,21 @@ Each camera row has a **Test** button. It connects, shows a picture, and if it f
 - **Provision-ISR NVR:** go to Main menu → Network → **Port** (or Network → Network Settings): *RTSP port* (default 554) and *HTTP port* (default 80, which is also the ONVIF port on most models). Some firmware needs **ONVIF** turned on under Network → ONVIF / Platform access. Default login on older units is `admin` / `123456`, and newer ones ask you to set a password on first start.
 - **Cameras straight from the NVR's PoE ports** usually aren't reachable directly from the LAN. Use the NVR URLs. The *camera direct* presets are for cameras plugged into the network switch.
 
+## Stream quirks the app repairs
+
+The video library (Media3 1.11) refuses streams whose description (SDP) bends the rules, and many recorders do. Before the player sees it, the app rewrites the description (`player/SdpFixer.kt`); the video itself is never touched. Each rule is for a failure seen on real devices:
+
+| Problem | Seen on | What the app does |
+|---|---|---|
+| Lines ending in `\n\r` or stray newlines | Reolink RLN36 (tested), BambuLab ([media#2357](https://github.com/androidx/media/issues/2357)) | Normalises line endings |
+| H.264/H.265 without `sprop-parameter-sets` / `sprop-vps/sps/pps`, or no `fmtp` line at all | Reolink B800 behind an NVR ([PiPup#86](https://github.com/mhoogenbosch/PiPup/issues/86)); common on TVT/Hisilicon recorders | Reads the codec setup data from the start of the video once (`SpropProbe`) and adds it |
+| `profile-level-id` missing | Various | Worked out from the SPS |
+| Audio that breaks the stream (AAC without `config`, AAC that buffers forever) | [media#893](https://github.com/androidx/media/issues/893), [media#1401](https://github.com/androidx/media/issues/1401) | Audio is left out when the camera's sound is off (the default); broken AAC is always left out |
+| `a=range:clock=…` | Hikvision ([media#2322](https://github.com/androidx/media/issues/2322)) | Replaced with `npt=now-` |
+| ONVIF metadata / application tracks | ONVIF devices | Left out |
+
+Each fix is logged ("Fixed the stream description: …") and shows up in Settings → Help → Diagnostics and in "Send logs".
+
 ## Stream URL presets and sources
 
 Placeholders in templates: `{user}` `{pass}` (URL-encoded automatically), `{ip}`, `{port}`, `{ch}` (1, 2, …), `{ch2}` (01, 02, …), `{ch0}` (0, 1, …), `{stream}` (`main`/`sub`), `{streamnum}` (1/2), `{stream0}` (0/1). Every template can be edited per recorder. Each camera can override quality (main/sub/auto) and transport (TCP/UDP). The default is RTP over TCP, which is the most reliable on Wi-Fi.
