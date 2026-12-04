@@ -29,8 +29,8 @@ android {
         applicationId = "io.github.codemastervy.nvrview"
         minSdk = 26
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.2.3"
         buildConfigField("String", "DEFAULT_UPDATE_OWNER", "\"codemastervy\"")
         buildConfigField("String", "DEFAULT_UPDATE_REPO", "\"nvr-view\"")
         buildConfigField("String", "DEV_STREAM_URL", "\"${devStream.getProperty("url", "")}\"")

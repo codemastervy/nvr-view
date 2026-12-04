@@ -285,6 +285,17 @@ class StreamManager(
             .setUserAgent("NVRView")
             .createMediaSource(MediaItem.fromUri(url))
         player.setMediaSource(source)
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioPositionAdvancing(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+                AppLog.i("Stream", "${e.key}: sound is playing")
+            }
+            override fun onAudioCodecError(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, error: Exception) {
+                AppLog.w("Stream", "${e.key}: audio decoder error ${error.javaClass.simpleName}")
+            }
+            override fun onAudioSinkError(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, error: Exception) {
+                AppLog.w("Stream", "${e.key}: audio output error ${error.javaClass.simpleName}")
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 val now = System.currentTimeMillis()
@@ -308,6 +319,7 @@ class StreamManager(
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                player.audioFormat?.let { af -> AppLog.i("Stream", "${e.key}: audio ${af.sampleMimeType} ${af.sampleRate} Hz, ${af.channelCount} ch") }
                 val f: Format? = player.videoFormat
                 if (f != null) {
                     val codec = codecName(f)
