@@ -7,10 +7,10 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
 import io.github.codemastervy.nvrview.model.AppConfig
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -48,14 +48,20 @@ class ConfigStore(context: Context, scope: CoroutineScope) {
         produceFile = { File(context.filesDir, "datastore/config.json") },
     )
 
-    val config: StateFlow<AppConfig> =
-        store.data.stateIn(scope, SharingStarted.Eagerly, runBlocking { store.data.first() })
+    private val state = MutableStateFlow(runBlocking { store.data.first() })
+    val config: StateFlow<AppConfig> = state
 
-    val current: AppConfig get() = config.value
+    init {
+        scope.launch { store.data.collect { state.value = it } }
+    }
 
-    suspend fun update(transform: (AppConfig) -> AppConfig): AppConfig = store.updateData(transform)
+    val current: AppConfig get() = state.value
 
-    suspend fun replace(cfg: AppConfig) = store.updateData { cfg }
+    /** Writes the change and publishes it immediately (callers read [current] right after). */
+    suspend fun update(transform: (AppConfig) -> AppConfig): AppConfig =
+        store.updateData(transform).also { state.value = it }
+
+    suspend fun replace(cfg: AppConfig) = update { cfg }
 }
 
 /** Small runtime state that must survive a config restore (counters, timestamps). */

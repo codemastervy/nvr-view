@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "motd": "",
+  "nvrs": [
+    {
+      "id": "nvr-reolink",
+      "name": "Reolink NVR",
+      "brand": "REOLINK",
+      "host": "192.168.1.50",
+      "rtspPort": 554,
+      "onvifPort": 8000,
+      "username": "admin",
+      "channels": 4,
+      "presetId": "reolink-preview",
+      "mainTemplate": "rtsp://{user}:{pass}@{ip}:{port}/Preview_{ch2}_main",
+      "subTemplate": "rtsp://{user}:{pass}@{ip}:{port}/Preview_{ch2}_sub"
+    },
+    {
+      "id": "nvr-provision",
+      "name": "Provision NVR",
+      "brand": "PROVISION",
+      "host": "192.168.1.60",
+      "rtspPort": 554,
+      "onvifPort": 80,
+      "username": "admin",
+      "channels": 8,
+      "presetId": "provision-chid-tcp",
+      "mainTemplate": "rtsp://{user}:{pass}@{ip}:{port}/chID={ch}&streamType=main&linkType=tcp",
+      "subTemplate": "rtsp://{user}:{pass}@{ip}:{port}/chID={ch}&streamType=sub&linkType=tcp"
+    }
+  ],
+  "groups": [
+    { "id": "grp-front", "name": "Front", "order": 0 },
+    { "id": "grp-yard", "name": "Yard", "order": 1 }
+  ],
+  "settings": {
+    "homeLayout": "all",
+    "homeGrid": 3,
+    "tourEnabled": false,
+    "tourSeconds": 20,
+    "decoderCap": 9,
+    "showClock": true
+  }
+}

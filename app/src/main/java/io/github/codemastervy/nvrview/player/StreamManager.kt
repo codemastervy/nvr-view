@@ -90,6 +90,9 @@ class StreamEntry internal constructor(
     internal var lastThumbAt = 0L
     internal var wolSentAt = 0L
     internal var audio = false
+    internal var starting: Job? = null
+    internal var decodeFailures = 0
+    internal var preferSoftware = false
     val exoPlayer: ExoPlayer? get() = player
 
     fun bitmap(): Bitmap? = view?.takeIf { it.isAvailable }?.bitmap
@@ -107,7 +110,7 @@ class StreamManager(
     private val passwordCache = HashMap<String, String>()
     private val thumbDir = File(context.cacheDir, "thumbs").apply { mkdirs() }
 
-    val activeCount: Int get() = entries.values.count { it.player != null }
+    val activeCount: Int get() = entries.values.count { it.player != null || it.starting?.isActive == true }
 
     fun thumbFile(cameraId: String) = File(thumbDir, "$cameraId.jpg")
 
@@ -132,7 +135,7 @@ class StreamManager(
         val e = entries.getOrPut(key) { StreamEntry(key, cameraId, kind) }
         e.refs++
         e.releaseJob?.cancel(); e.releaseJob = null
-        if (e.player == null) start(e)
+        if (e.player == null && e.starting?.isActive != true) start(e)
         return e
     }
 
@@ -198,29 +201,60 @@ class StreamManager(
         e.url = url
         e.transport = cam.transport
         e.startedAt = System.currentTimeMillis()
-        e.lastRendered = 0
-        e.lastFrameAt = 0
-        val prev = e.status.value
-        e.status.value = prev.copy(
-            state = if (prev.attempt > 0) LiveState.RECONNECTING else LiveState.CONNECTING,
+        val prevState = e.status.value
+        e.status.value = prevState.copy(
+            state = if (prevState.attempt > 0) LiveState.RECONNECTING else LiveState.CONNECTING,
             transport = cam.transport.name, maskedUrl = Mask.text(url),
         )
+        // Never hand an unreachable address to the player: its connect would block the playback
+        // thread, and Android then blocks the screen while it waits to release the video surface.
+        e.starting?.cancel()
+        e.starting = scope.launch {
+            val (host, port) = hostPort(url)
+            val ok = withContext(Dispatchers.IO) { io.github.codemastervy.nvrview.stream.RtspProbe.reachable(host, port, 3000) }
+            if (e.refs == 0) return@launch
+            if (!ok) {
+                val msg = ErrorText.timeout(host, port)
+                AppLog.w("Stream", "${e.key}: $host:$port not reachable")
+                markOffline(cam.id, msg, "TCP connect to $host:$port failed")
+                scheduleRetry(e, msg, "unreachable", nvr)
+                return@launch
+            }
+            createPlayer(e, cam, url)
+        }
+    }
+
+    private fun hostPort(url: String): Pair<String, Int> = runCatching {
+        val u = java.net.URI(url)
+        (u.host ?: "") to (if (u.port > 0) u.port else 554)
+    }.getOrDefault("" to 554)
+
+    private fun createPlayer(e: StreamEntry, cam: Camera, url: String) {
+        val nvr = config.current.nvr(cam.nvrId) ?: return
+        e.lastRendered = 0
+        e.lastFrameAt = 0
         AppLog.i("Stream", "${e.key}: connecting ${Mask.text(url)} via ${cam.transport}")
 
         val player = ExoPlayer.Builder(context)
-            .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+            .setRenderersFactory(
+                DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+                    .setMediaCodecSelector(if (e.preferSoftware) SoftwareFirstSelector else androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT)
+            )
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(800, 3000, 300, 600)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             )
+            .setReleaseTimeoutMs(400)
+            .setDetachSurfaceTimeoutMs(800)
             .build()
         player.volume = if (e.audio) 1f else 0f
         player.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
         val source = RtspMediaSource.Factory()
             .setForceUseRtpTcp(cam.transport == Transport.TCP)
             .setTimeoutMs(8000)
+            .setSocketFactory(TimeoutSocketFactory)
             .setUserAgent("NVRView")
             .createMediaSource(MediaItem.fromUri(url))
         player.setMediaSource(source)
@@ -252,6 +286,10 @@ class StreamManager(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && !e.preferSoftware && ++e.decodeFailures >= 2) {
+                    e.preferSoftware = true
+                    AppLog.w("Stream", "${e.key}: hardware decoder keeps failing, switching to the software decoder")
+                }
                 val plain = ErrorText.forPlayback(error)
                 val tech = ErrorText.technical(error)
                 AppLog.e("Stream", "${e.key} (${cam.name}): $tech")
@@ -268,12 +306,11 @@ class StreamManager(
     }
 
     private fun stop(e: StreamEntry) {
+        e.starting?.cancel(); e.starting = null
         e.watchdog?.cancel(); e.watchdog = null
         e.retryJob?.cancel(); e.retryJob = null
-        e.player?.let { p ->
-            e.view?.let { p.clearVideoTextureView(it) }
-            p.release()
-        }
+        // release() detaches the surface itself, with a short timeout.
+        e.player?.release()
         e.player = null
     }
 
@@ -294,7 +331,7 @@ class StreamManager(
         promoteWaiting()
         e.retryJob = scope.launch {
             delay(delayMs)
-            if (e.refs > 0 && e.player == null) start(e)
+            if (e.refs > 0 && e.player == null && e.starting?.isActive != true) start(e)
         }
     }
 
@@ -405,4 +442,26 @@ class StreamManager(
 @UnstableApi
 suspend fun StreamManager.probeOnIo(url: String) = withContext(Dispatchers.IO) {
     io.github.codemastervy.nvrview.stream.RtspProbe.describe(url)
+}
+
+/** RTSP sockets with a connect timeout, so a dead recorder can't hang the player for minutes. */
+object TimeoutSocketFactory : javax.net.SocketFactory() {
+    private const val TIMEOUT = 4000
+    override fun createSocket(): java.net.Socket = java.net.Socket()
+    override fun createSocket(host: String, port: Int): java.net.Socket =
+        java.net.Socket().apply { connect(java.net.InetSocketAddress(host, port), TIMEOUT) }
+    override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): java.net.Socket =
+        java.net.Socket().apply { bind(java.net.InetSocketAddress(localHost, localPort)); connect(java.net.InetSocketAddress(host, port), TIMEOUT) }
+    override fun createSocket(host: java.net.InetAddress, port: Int): java.net.Socket =
+        java.net.Socket().apply { connect(java.net.InetSocketAddress(host, port), TIMEOUT) }
+    override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): java.net.Socket =
+        java.net.Socket().apply { bind(java.net.InetSocketAddress(localAddress, localPort)); connect(java.net.InetSocketAddress(address, port), TIMEOUT) }
+}
+
+/** Puts Android's software decoders first (fallback for streams a TV's hardware decoder rejects). */
+@UnstableApi
+object SoftwareFirstSelector : androidx.media3.exoplayer.mediacodec.MediaCodecSelector {
+    override fun getDecoderInfos(mimeType: String, requiresSecureDecoder: Boolean, requiresTunnelingDecoder: Boolean) =
+        androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+            .sortedBy { if (it.softwareOnly) 0 else 1 }
 }

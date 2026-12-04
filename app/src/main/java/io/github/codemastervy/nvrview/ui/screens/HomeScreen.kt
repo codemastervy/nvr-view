@@ -260,8 +260,9 @@ fun LiveVideo(
 
 @Composable
 private fun StatusOverlay(cam: Camera, st: io.github.codemastervy.nvrview.player.StreamStatus, h: io.github.codemastervy.nvrview.player.CameraHealth?, compact: Boolean) {
+    val probeOffline = h?.online == false && st.message == null
     val (title, color) = when (st.state) {
-        io.github.codemastervy.nvrview.player.LiveState.CONNECTING -> "Connecting…" to Palette.text
+        io.github.codemastervy.nvrview.player.LiveState.CONNECTING -> if (probeOffline) "Trying to reach ${cam.name}…" to Palette.warn else "Connecting…" to Palette.text
         io.github.codemastervy.nvrview.player.LiveState.RECONNECTING -> "Reconnecting to ${cam.name}…" to Palette.warn
         io.github.codemastervy.nvrview.player.LiveState.OFFLINE -> "${cam.name} is offline" to Palette.bad
         io.github.codemastervy.nvrview.player.LiveState.LIMITED -> "Paused" to Palette.textDim
@@ -271,13 +272,13 @@ private fun StatusOverlay(cam: Camera, st: io.github.codemastervy.nvrview.player
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, fontSize = if (compact) 15.sp else 22.sp, color = color, fontWeight = FontWeight.SemiBold)
         val detail = buildString {
-            st.message?.let { append(it) }
+            (st.message ?: h?.lastError?.takeIf { probeOffline })?.let { append(it) }
             val seen = h?.lastSeen ?: 0
             if (st.state == io.github.codemastervy.nvrview.player.LiveState.OFFLINE || st.state == io.github.codemastervy.nvrview.player.LiveState.RECONNECTING) {
                 if (seen > 0) append(if (isEmpty()) "" else "\n").append("Last seen ${timeOf(seen)}")
             }
         }
-        if (detail.isNotEmpty() && !(compact && st.state == io.github.codemastervy.nvrview.player.LiveState.CONNECTING)) {
+        if (detail.isNotEmpty() && !(compact && st.state == io.github.codemastervy.nvrview.player.LiveState.CONNECTING && !probeOffline)) {
             Text(detail, fontSize = if (compact) 12.sp else 16.sp, color = Palette.textDim, maxLines = if (compact) 3 else 5, overflow = TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
         }

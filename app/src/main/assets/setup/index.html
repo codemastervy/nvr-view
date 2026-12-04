@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cameras setup</title>
+<style>
+  :root { --bg:#0b1016; --card:#141c26; --line:#253142; --text:#eef2f6; --dim:#9aa8b8; --acc:#5ce3bf; --bad:#ff6b6b; --ok:#3ddc84; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 -apple-system, system-ui, Roboto, sans-serif; }
+  header { position:sticky; top:0; background:#0b1016ee; backdrop-filter:blur(6px); border-bottom:1px solid var(--line); padding:10px 14px; z-index:5; }
+  header h1 { font-size:18px; margin:0; }
+  header small { color:var(--dim); }
+  nav { display:flex; gap:6px; overflow-x:auto; margin-top:8px; }
+  nav button { flex:none; }
+  main { padding:14px; max-width:760px; margin:0 auto; }
+  section { display:none; } section.on { display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin:10px 0; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1; min-width:0; }
+  label { display:block; font-size:13px; color:var(--dim); margin:10px 0 3px; }
+  input, select, textarea { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:#0e151d; color:var(--text); font:inherit; }
+  textarea { min-height:120px; font-family:ui-monospace, Menlo, monospace; font-size:12px; }
+  input[type=checkbox] { width:auto; transform:scale(1.3); margin-right:6px; }
+  button { padding:9px 14px; border-radius:8px; border:1px solid var(--line); background:#1d2836; color:var(--text); font:inherit; cursor:pointer; }
+  button.p { background:var(--acc); color:#04120d; border-color:var(--acc); font-weight:600; }
+  button.d { color:var(--bad); }
+  button.sel { border-color:var(--acc); color:var(--acc); }
+  .dim { color:var(--dim); font-size:13px; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  .msg { position:fixed; left:12px; right:12px; bottom:12px; background:#1d2836; border:1px solid var(--acc); border-radius:10px; padding:12px; display:none; z-index:10; }
+  code { font-size:12px; word-break:break-all; color:var(--dim); }
+  h2 { font-size:17px; margin:18px 0 6px; }
+  .cam { display:grid; grid-template-columns: 1fr auto; gap:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cameras setup <small id="dev"></small></h1>
+  <nav>
+    <button data-tab="nvrs" class="sel">Recorders</button>
+    <button data-tab="cams">Cameras</button>
+    <button data-tab="rooms">Rooms</button>
+    <button data-tab="settings">Settings</button>
+    <button data-tab="backups">Backups</button>
+    <button data-tab="help">Logs</button>
+  </nav>
+</header>
+<main>
+  <section id="nvrs" class="on">
+    <div id="nvrList"></div>
+    <button class="p" onclick="editNvr(null)">+ Add a recorder</button>
+    <div id="nvrForm" class="card" style="display:none"></div>
+  </section>
+
+  <section id="cams">
+    <p class="dim">Changes save as soon as you change a field. The TV updates straight away.</p>
+    <div id="camList"></div>
+  </section>
+
+  <section id="rooms">
+    <div id="roomList"></div>
+    <div class="row"><input id="newRoom" class="grow" placeholder="New room, e.g. Front"><button class="p" onclick="addRoom()">Add</button></div>
+  </section>
+
+  <section id="settings">
+    <div class="card" id="setForm"></div>
+    <div class="card">
+      <h2>Admin token (GitHub)</h2>
+      <p class="dim">Lets the TV send logs and heartbeats to a secret Gist, and read a private repo. Stored encrypted on the TV; never shown again. <span id="tokState"></span></p>
+      <input id="tok" type="password" placeholder="github_pat_…" autocomplete="off">
+      <div class="row" style="margin-top:8px"><button class="p" onclick="saveTok()">Save token</button><button class="d" onclick="saveTok(true)">Remove</button></div>
+    </div>
+    <div class="card">
+      <h2>Setup file</h2>
+      <p class="dim">Download this TV's setup (no passwords), or upload one. A backup is taken first.</p>
+      <div class="row"><a href="#" onclick="dl('/api/export');return false"><button>Download setup</button></a>
+      <input type="file" id="imp" accept=".json" style="display:none" onchange="importCfg(this)"><button onclick="imp.click()">Upload setup…</button></div>
+    </div>
+  </section>
+
+  <section id="backups">
+    <div class="row"><button class="p" onclick="takeSnap()">Save a backup now</button>
+      <input type="file" id="impSnap" accept=".json" style="display:none" onchange="importSnap(this)"><button onclick="impSnap.click()">Upload a backup…</button></div>
+    <div id="snapList"></div>
+  </section>
+
+  <section id="help">
+    <div class="card">
+      <p>The log has no passwords in it. Send it to whoever helps you.</p>
+      <div class="row"><button class="p" onclick="dl('/api/logs')">Download logs</button><button onclick="showLogs()">Show here</button><button onclick="copyLogs()">Copy</button></div>
+      <textarea id="logs" style="display:none" readonly></textarea>
+    </div>
+    <div class="card">
+      <h2>Last snapshot from the TV</h2>
+      <img id="shot" style="max-width:100%; border-radius:8px; display:none">
+      <button onclick="loadShot()">Show</button>
+    </div>
+  </section>
+</main>
+<div class="msg" id="msg"></div>
+<script>
+const T = new URLSearchParams(location.search).get('t') || '';
+let S = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function toast(t, bad) { const m = $('msg'); m.textContent = t; m.style.borderColor = bad ? 'var(--bad)' : 'var(--acc)'; m.style.display = 'block'; clearTimeout(m._t); m._t = setTimeout(() => m.style.display = 'none', 4000); }
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Token': T, 'Content-Type': 'application/json; charset=utf-8' }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { document.body.innerHTML = '<main><h1>Page expired</h1><p>Open “Set up from my phone” on the TV and scan the new QR code.</p></main>'; throw new Error('expired'); }
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) { toast((data && data.message) || ('Error ' + r.status), true); throw new Error('http ' + r.status); }
+  return data;
+}
+async function dl(path) {
+  const r = await fetch(path, { headers: { 'X-Token': T } });
+  const blob = await r.blob();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = (r.headers.get('content-disposition') || '').split('filename="')[1]?.replace('"', '') || 'download'; a.click();
+}
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('sel', x === b));
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === b.dataset.tab));
+  if (b.dataset.tab === 'backups') loadSnaps();
+});
+
+function render(state) {
+  S = state; const c = S.config;
+  $('dev').textContent = '· ' + S.device + ' · v' + S.version;
+  // Recorders
+  $('nvrList').innerHTML = c.nvrs.map(n => {
+    const cams = c.cameras.filter(x => x.nvrId === n.id);
+    const on = cams.filter(x => S.health[x.id]?.online === true).length;
+    return `<div class="card"><div class="row"><div class="grow"><b>${esc(n.name)}</b><div class="dim">${esc(brandLabel(n.brand))} · ${esc(n.host || 'no address')} · ${n.channels} channel(s) · password ${S.hasPassword[n.id] ? 'saved' : '<span class=bad>not set</span>'}</div>
+      <div class="dim">${on}/${cams.length} seen online</div></div><button onclick="editNvr('${n.id}')">Edit</button></div></div>`;
+  }).join('') || '<p class="dim">No recorders yet.</p>';
+  // Cameras
+  const rooms = [{ id: '', name: 'No room' }].concat(c.groups);
+  $('camList').innerHTML = [...c.cameras].sort((a, b) => a.order - b.order).map(cam => {
+    const n = c.nvrs.find(x => x.id === cam.nvrId); const h = S.health[cam.id] || {};
+    const st = h.online === true ? '<span class=ok>online</span>' : h.online === false ? `<span class=bad>offline</span> ${esc(h.error)}` : 'not checked';
+    return `<div class="card"><div class="cam"><div><input value="${esc(cam.name)}" onchange="setCam('${cam.id}', {name:this.value})"></div>
+      <div class="row"><button onclick="move('${cam.id}',-1)">↑</button><button onclick="move('${cam.id}',1)">↓</button></div></div>
+      <div class="dim">${esc(n ? n.name : '?')} · channel ${cam.channel} · ${st} ${h.codec ? '· ' + esc(h.codec) : ''} ${h.resolution ? '· ' + esc(h.resolution) : ''}</div>
+      <div class="row" style="margin-top:6px">
+        <label style="margin:0"><input type="checkbox" ${cam.hidden ? '' : 'checked'} onchange="setCam('${cam.id}', {hidden:!this.checked})">Show</label>
+        <label style="margin:0"><input type="checkbox" ${cam.favourite ? 'checked' : ''} onchange="setCam('${cam.id}', {favourite:this.checked})">Favourite</label>
+        <label style="margin:0"><input type="checkbox" ${cam.audio ? 'checked' : ''} onchange="setCam('${cam.id}', {audio:this.checked})">Sound</label>
+      </div>
+      <div class="row"><div class="grow"><label>Room</label><select onchange="setCam('${cam.id}', {groupId:this.value||null})">${rooms.map(r => `<option value="${r.id}" ${(cam.groupId || '') === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+        <div class="grow"><label>Quality</label><select onchange="setCam('${cam.id}', {quality:this.value})">${[['AUTO','Auto'],['MAIN','Always main'],['SUB','Always sub']].map(([v, l]) => `<option value="${v}" ${cam.quality === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div class="grow"><label>Transport</label><select onchange="setCam('${cam.id}', {transport:this.value})">${['TCP','UDP'].map(v => `<option ${cam.transport === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+      <label>ONVIF / custom main URL (optional, no password needed)</label><input value="${esc(cam.onvifMainUri || '')}" placeholder="uses the recorder template" onchange="setCam('${cam.id}', {onvifMainUri:this.value.trim()||null})">
+      <label>ONVIF / custom sub URL (optional)</label><input value="${esc(cam.onvifSubUri || '')}" placeholder="uses the recorder template" onchange="setCam('${cam.id}', {onvifSubUri:this.value.trim()||null})">
+      <div class="row" style="margin-top:8px"><button onclick="testCam('${cam.id}','sub',this)">Test sub</button><button onclick="testCam('${cam.id}','main',this)">Test main</button><span class="dim grow" id="t-${cam.id}"></span></div>
+    </div>`;
+  }).join('') || '<p class="dim">Add a recorder first; its cameras appear here.</p>';
+  // Rooms
+  $('roomList').innerHTML = c.groups.map(g => `<div class="card row"><input class="grow" value="${esc(g.name)}" onchange="renameRoom('${g.id}', this.value)">
+    <span class="dim">${c.cameras.filter(x => x.groupId === g.id).length} cam(s)</span><button class="d" onclick="delRoom('${g.id}')">Delete</button></div>`).join('') || '<p class="dim">No rooms yet.</p>';
+  renderSettings();
+  $('tokState').innerHTML = S.hasGithubToken ? '<span class=ok>A token is saved.</span>' : 'No token saved.';
+}
+
+const brandLabel = (b) => (S.brands.find(x => x.id === b) || {}).label || b;
+
+function editNvr(id) {
+  const c = S.config;
+  const n = id ? c.nvrs.find(x => x.id === id) : { id: S.newId, name: 'Recorder', brand: 'REOLINK', host: '', rtspPort: 554, onvifPort: 8000, username: 'admin', channels: 4, presetId: 'reolink-preview', mainTemplate: '', subTemplate: '', wolEnabled: false, mac: '' };
+  if (!id) { const p = S.presets.find(p => p.id === n.presetId); n.mainTemplate = p.main; n.subTemplate = p.sub; }
+  const f = $('nvrForm'); f.style.display = 'block'; f.dataset.id = n.id; f.dataset.isNew = id ? '' : '1';
+  f.innerHTML = `<h2>${id ? 'Edit ' + esc(n.name) : 'Add a recorder'}</h2>
+    <label>Name</label><input id="f-name" value="${esc(n.name)}">
+    <label>Brand</label><select id="f-brand" onchange="brandChanged()">${S.brands.map(b => `<option value="${b.id}" ${n.brand === b.id ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}</select>
+    <label>IP address</label><input id="f-host" value="${esc(n.host)}" placeholder="192.168.1.20" inputmode="decimal">
+    <div class="row"><div class="grow"><label>Username</label><input id="f-user" value="${esc(n.username)}" autocapitalize="off"></div>
+      <div class="grow"><label>Password ${S.hasPassword[n.id] ? '(saved — leave empty to keep)' : ''}</label><input id="f-pass" type="password" autocomplete="off"></div></div>
+    <div class="row"><div class="grow"><label>Channels</label><input id="f-ch" type="number" min="1" max="64" value="${n.channels}"></div>
+      <div class="grow"><label>RTSP port</label><input id="f-rtsp" type="number" value="${n.rtspPort}"></div>
+      <div class="grow"><label>ONVIF port</label><input id="f-onvif" type="number" value="${n.onvifPort}"></div></div>
+    <label>URL preset</label><select id="f-preset" onchange="presetChanged()"></select>
+    <div class="dim" id="f-note"></div>
+    <label>Main stream URL template</label><input id="f-main" value="${esc(n.mainTemplate)}" autocapitalize="off">
+    <label>Sub stream URL template</label><input id="f-sub" value="${esc(n.subTemplate)}" autocapitalize="off">
+    <div class="dim">Placeholders: {user} {pass} {ip} {port} {ch} (1,2..) {ch2} (01,02..) {ch0} (0,1..) {stream} (main/sub) {streamnum} (1/2) {stream0} (0/1)</div>
+    <label><input type="checkbox" id="f-wol" ${n.wolEnabled ? 'checked' : ''}>Wake-on-LAN when it doesn't answer</label>
+    <label>MAC address (for Wake-on-LAN)</label><input id="f-mac" value="${esc(n.mac)}" placeholder="AA:BB:CC:DD:EE:FF">
+    <div class="row" style="margin-top:12px"><button class="p" onclick="saveNvr()">Save</button>
+      ${id ? `<button onclick="discover('${n.id}', this)">Discover via ONVIF</button><button onclick="api('/api/nvr/wake',{id:'${n.id}'}).then(r=>toast(r.ok?'Wake-up sent':'Check the MAC address', !r.ok))">Wake</button><button class="d" onclick="delNvr('${n.id}')">Delete</button>` : ''}
+      <button onclick="$('nvrForm').style.display='none'">Close</button></div>`;
+  fillPresets(n.presetId); f.scrollIntoView({ behavior: 'smooth' });
+}
+function fillPresets(sel) {
+  const b = $('f-brand').value;
+  const list = S.presets.filter(p => p.brand === b).concat(S.presets.filter(p => p.brand !== b));
+  $('f-preset').innerHTML = list.map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${p.brand !== b ? esc(brandLabel(p.brand)) + ': ' : ''}${esc(p.label)}</option>`).join('');
+  const p = S.presets.find(p => p.id === $('f-preset').value); $('f-note').textContent = p ? p.note : '';
+}
+function brandChanged() { const p = S.presets.find(p => p.brand === $('f-brand').value); fillPresets(p.id); presetChanged(); }
+function presetChanged() {
+  const p = S.presets.find(p => p.id === $('f-preset').value); if (!p) return;
+  if (p.main) { $('f-main').value = p.main; $('f-sub').value = p.sub; }
+  $('f-rtsp').value = p.rtspPort; $('f-onvif').value = p.onvifPort; $('f-note').textContent = p.note + (p.cameraDirect ? ' Add each camera as its own recorder with 1 channel and the camera\'s IP.' : '');
+  if (p.cameraDirect) $('f-ch').value = 1;
+}
+async function saveNvr() {
+  const f = $('nvrForm'); const old = S.config.nvrs.find(x => x.id === f.dataset.id) || {};
+  const nvr = Object.assign({}, old, { id: f.dataset.id, name: $('f-name').value.trim() || 'Recorder', brand: $('f-brand').value, host: $('f-host').value.trim(),
+    username: $('f-user').value.trim(), channels: +$('f-ch').value || 1, rtspPort: +$('f-rtsp').value || 554, onvifPort: +$('f-onvif').value || 80,
+    presetId: $('f-preset').value, mainTemplate: $('f-main').value.trim(), subTemplate: $('f-sub').value.trim(), wolEnabled: $('f-wol').checked, mac: $('f-mac').value.trim() });
+  delete nvr.passwordEnc;
+  const pw = $('f-pass').value;
+  render(await api('/api/nvr', { nvr, password: pw || null }));
+  toast('Saved. The TV is connecting…'); editNvr(nvr.id);
+}
+async function delNvr(id) { if (!confirm('Delete this recorder and its cameras?')) return; render(await api('/api/nvr/delete', { id })); $('nvrForm').style.display = 'none'; }
+async function discover(id, btn) { btn.disabled = true; btn.textContent = 'Discovering…'; try { const r = await api('/api/nvr/discover', { id }); toast(r.message, !r.ok); render(r.state); editNvr(id); } finally { btn.disabled = false; btn.textContent = 'Discover via ONVIF'; } }
+async function setCam(id, patch) { const cam = Object.assign({}, S.config.cameras.find(c => c.id === id), patch); render(await api('/api/camera', { camera: cam })); }
+async function move(id, delta) { render(await api('/api/camera/move', { id, delta })); }
+async function testCam(id, kind, btn) {
+  const out = $('t-' + id); out.textContent = 'Testing…'; btn.disabled = true;
+  try { const r = await api('/api/camera/test', { id, kind }); out.innerHTML = r.ok ? `<span class=ok>✓ OK</span> ${esc(r.codec)} · ${r.millis} ms` : `<span class=bad>✗ ${esc(r.message)}</span>${r.status ? ' (RTSP ' + r.status + ')' : ''}<br><code>${esc(r.url)}</code>`; }
+  finally { btn.disabled = false; }
+}
+async function addRoom() { const n = $('newRoom').value.trim(); if (!n) return; const g = S.config.groups.concat([{ id: 'grp-' + Math.random().toString(16).slice(2, 10), name: n, order: S.config.groups.length }]); render(await api('/api/groups', { groups: g })); $('newRoom').value = ''; }
+async function renameRoom(id, name) { render(await api('/api/groups', { groups: S.config.groups.map(g => g.id === id ? Object.assign({}, g, { name }) : g) })); }
+async function delRoom(id) { render(await api('/api/groups', { groups: S.config.groups.filter(g => g.id !== id) })); }
+
+const SETTINGS = [
+  ['deviceName', 'TV name (shown in logs/heartbeat)', 'text'],
+  ['homeGrid', 'Default grid', [[1, 'Single'], [2, '2×2'], [3, '3×3'], [4, '4×4']]],
+  ['tourEnabled', 'Start with tour on', 'bool'], ['tourSeconds', 'Tour interval (seconds)', 'num'],
+  ['decoderCap', 'Most cameras playing at once', 'num'], ['crop', 'Fill tiles (crop)', 'bool'],
+  ['showClock', 'Clock', 'bool'], ['showNames', 'Camera names', 'bool'], ['showStats', 'Network info', 'bool'], ['showStatusBanner', 'Status banner', 'bool'],
+  ['updateOwner', 'Update repo owner (blank = default)', 'text'], ['updateRepo', 'Update repo name (blank = default)', 'text'],
+  ['checkUpdatesOnLaunch', 'Check for updates on launch', 'bool'], ['autoUpdate', 'Download updates automatically', 'bool'], ['includePrereleases', 'Include pre-releases', 'bool'],
+  ['remoteConfigEnabled', 'Use remote setup file', 'bool'], ['remoteConfigUrl', 'Remote setup file URL (blank = repo config.json)', 'text'],
+  ['heartbeatEnabled', 'Heartbeat', 'bool'], ['heartbeatMinutes', 'Heartbeat every (minutes, min 15)', 'num'], ['heartbeatGistId', 'Heartbeat Gist id', 'text'], ['heartbeatUrl', 'Heartbeat / logs webhook URL', 'text'],
+  ['adminEmail', 'Helper email (for Send logs)', 'text'], ['snapshotLimit', 'Backups to keep', 'num'], ['motd', 'Message on the TV home screen', 'text'],
+];
+function renderSettings() {
+  const s = S.config.settings;
+  const homeOpts = [['all', 'All cameras'], ['favourites', 'Favourites']].concat(S.config.groups.map(g => ['group:' + g.id, g.name])).concat(S.config.layouts.map(l => [l.id, l.name]));
+  let h = `<label>Home layout</label><select onchange="setS({homeLayout:this.value})">${homeOpts.map(([v, l]) => `<option value="${v}" ${s.homeLayout === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  for (const [k, label, type] of SETTINGS) {
+    if (type === 'bool') h += `<label><input type="checkbox" ${s[k] ? 'checked' : ''} onchange="setS({${k}:this.checked})">${esc(label)}</label>`;
+    else if (Array.isArray(type)) h += `<label>${esc(label)}</label><select onchange="setS({${k}:+this.value})">${type.map(([v, l]) => `<option value="${v}" ${s[k] == v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    else h += `<label>${esc(label)}</label><input ${type === 'num' ? 'type=number' : ''} value="${esc(s[k])}" onchange="setS({${k}:${type === 'num' ? '+this.value' : 'this.value'}})">`;
+  }
+  $('setForm').innerHTML = h;
+}
+async function setS(patch) { render(await api('/api/settings', { settings: patch })); toast('Saved'); }
+async function saveTok(remove) { render(await api('/api/secrets', { githubToken: remove ? '' : $('tok').value })); $('tok').value = ''; toast(remove ? 'Token removed' : 'Token saved (encrypted on the TV)'); }
+async function importCfg(inp) { const txt = await inp.files[0].text(); render(await api('/api/import', { config: JSON.parse(txt) })); toast('Setup imported. A backup was taken first.'); }
+
+async function loadSnaps() {
+  const list = await api('/api/backups');
+  $('snapList').innerHTML = list.map(b => `<div class="card row"><div class="grow"><b>${new Date(b.time).toLocaleString()}</b><div class="dim">${esc(b.reason)} · app ${esc(b.version)}</div></div>
+    <button onclick="restoreSnap('${b.id}')">Restore</button><button onclick="dl('/api/backups/export?id=${b.id}')">Download</button></div>`).join('') || '<p class="dim">No backups yet.</p>';
+}
+async function takeSnap() { await api('/api/backups/take', {}); loadSnaps(); toast('Backup saved'); }
+async function restoreSnap(id) { if (!confirm('Restore this backup? The current setup is backed up first, so you can undo.')) return; await api('/api/backups/restore', { id }); render(await api('/api/state')); loadSnaps(); toast('Restored'); }
+async function importSnap(inp) { await api('/api/backups/import', { snapshot: JSON.parse(await inp.files[0].text()) }); loadSnaps(); toast('Backup added to the list. Press Restore to use it.'); }
+
+async function showLogs() { const t = $('logs'); t.value = await api('/api/logs'); t.style.display = 'block'; }
+async function copyLogs() { const txt = await api('/api/logs'); try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch (e) { $('logs').value = txt; $('logs').style.display = 'block'; $('logs').select(); toast('Select and copy the text below'); } }
+async function loadShot() { const r = await fetch('/api/snapshot.jpg', { headers: { 'X-Token': T } }); if (!r.ok) return toast('No snapshot yet. Take one on the TV first.', true); $('shot').src = URL.createObjectURL(await r.blob()); $('shot').style.display = 'block'; }
+
+api('/api/state').then(render);
+setInterval(() => { if (document.visibilityState === 'visible' && !$('nvrForm').contains(document.activeElement) && !document.activeElement.matches('input,select,textarea')) api('/api/state').then(render).catch(() => {}); }, 8000);
+</script>
+</body>
+</html>

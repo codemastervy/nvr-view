@@ -3,10 +3,13 @@ package io.github.codemastervy.nvrview.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -106,6 +109,13 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
                 }
             }
             .focusRequester(rootFocus).focusable()
+            .pointerInput(list.size) {
+                var dx = 0f
+                detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
+                    if (zoom == 1f && kotlin.math.abs(dx) > 120f) step(if (dx < 0) 1 else -1)
+                }) { _, amount -> dx += amount; if (zoom > 1f) panX = (panX - amount / 600f).coerceIn(-1f, 1f) }
+            }
+            .pointerInput(Unit) { detectTapGestures(onTap = { controls = !controls }, onDoubleTap = { if (zoom > 1f) resetZoom() else zoom = 2f }) }
     ) {
         key(cam.id) {
             val entry = rememberStream(cam.id, app.streams.effectiveKind(cam, StreamKind.MAIN))
@@ -117,7 +127,7 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
                     Text("${cam.name}  ·  ${index + 1} of ${list.size}", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Text("Left/Right: other cameras · Up: zoom · when zoomed the arrows move the picture · Back: grid",
                         fontSize = 15.sp, color = Palette.textDim, modifier = Modifier.padding(bottom = 12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         TvButton("Zoom +", { zoom = (zoom + 0.5f).coerceAtMost(4f) }, modifier = Modifier.focusRequester(controlsFocus))
                         TvButton("Zoom −", { zoom = (zoom - 0.5f).coerceAtLeast(1f); if (zoom == 1f) resetZoom() })
                         TvButton(if (cam.audio) "Sound: on" else "Sound: off", {

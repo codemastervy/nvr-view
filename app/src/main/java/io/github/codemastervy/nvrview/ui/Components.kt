@@ -41,6 +41,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -65,18 +67,24 @@ fun FocusSurface(
     onLongClick: (() -> Unit)? = null,
     container: Color = Palette.surface,
     focusedContainer: Color = Palette.surfaceHi,
+    focusedContent: Color = Palette.text,
     content: @Composable () -> Unit,
 ) {
+    val click by androidx.compose.runtime.rememberUpdatedState(onClick)
+    val longClick by androidx.compose.runtime.rememberUpdatedState(onLongClick)
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = modifier,
+        // tv-material surfaces only react to the remote; add touch for phones and tablets.
+        modifier = modifier.pointerInput(Unit) {
+            detectTapGestures(onTap = { click() }, onLongPress = { longClick?.invoke() })
+        },
         shape = ClickableSurfaceDefaults.shape(Shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container,
             contentColor = Palette.text,
             focusedContainerColor = focusedContainer,
-            focusedContentColor = Palette.text,
+            focusedContentColor = focusedContent,
             pressedContainerColor = focusedContainer,
         ),
         border = ClickableSurfaceDefaults.border(
@@ -99,13 +107,14 @@ fun TvButton(
         modifier = modifier,
         container = if (primary) Palette.accentDark else Palette.surfaceHi,
         focusedContainer = if (primary) Palette.accent else Color(0xFF2C3B4F),
+        focusedContent = if (primary) Color.Black else Palette.text,
     ) {
         Text(
             text,
             modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (!enabled) Palette.textDim else Palette.text,
+            color = if (!enabled) Palette.textDim else androidx.compose.ui.graphics.Color.Unspecified,
         )
     }
 }
