@@ -1,0 +1,92 @@
+package io.github.codemastervy.nvrview.data
+
+import android.content.Context
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.Serializer
+import io.github.codemastervy.nvrview.model.AppConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+
+val AppJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    prettyPrint = true
+    explicitNulls = false
+    coerceInputValues = true
+}
+
+private object ConfigSerializer : Serializer<AppConfig> {
+    override val defaultValue = AppConfig()
+    override suspend fun readFrom(input: InputStream): AppConfig = try {
+        AppJson.decodeFromString(AppConfig.serializer(), input.readBytes().decodeToString())
+    } catch (e: SerializationException) {
+        throw CorruptionException("config unreadable", e)
+    }
+
+    override suspend fun writeTo(t: AppConfig, output: OutputStream) {
+        output.write(AppJson.encodeToString(AppConfig.serializer(), t).encodeToByteArray())
+    }
+}
+
+/** All user configuration (NVRs, cameras, groups, layouts, settings) as one DataStore document. */
+class ConfigStore(context: Context, scope: CoroutineScope) {
+    private val store: DataStore<AppConfig> = DataStoreFactory.create(
+        serializer = ConfigSerializer,
+        corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { AppConfig() },
+        scope = scope,
+        produceFile = { File(context.filesDir, "datastore/config.json") },
+    )
+
+    val config: StateFlow<AppConfig> =
+        store.data.stateIn(scope, SharingStarted.Eagerly, runBlocking { store.data.first() })
+
+    val current: AppConfig get() = config.value
+
+    suspend fun update(transform: (AppConfig) -> AppConfig): AppConfig = store.updateData(transform)
+
+    suspend fun replace(cfg: AppConfig) = store.updateData { cfg }
+}
+
+/** Small runtime state that must survive a config restore (counters, timestamps). */
+class RuntimeState(context: Context) {
+    private val p = context.getSharedPreferences("runtime", Context.MODE_PRIVATE)
+
+    var openCount: Int
+        get() = p.getInt("openCount", 0)
+        set(v) = p.edit().putInt("openCount", v).apply()
+    var lastUpdateCheck: Long
+        get() = p.getLong("lastUpdateCheck", 0)
+        set(v) = p.edit().putLong("lastUpdateCheck", v).apply()
+    var lastUpdateResult: String
+        get() = p.getString("lastUpdateResult", "Never checked")!!
+        set(v) = p.edit().putString("lastUpdateResult", v).apply()
+    var appliedRemoteConfig: String
+        get() = p.getString("appliedRemoteConfig", "")!!
+        set(v) = p.edit().putString("appliedRemoteConfig", v).apply()
+    var lastRemoteCheck: String
+        get() = p.getString("lastRemoteCheck", "Never")!!
+        set(v) = p.edit().putString("lastRemoteCheck", v).apply()
+    var crashTimes: String
+        get() = p.getString("crashTimes", "")!!
+        set(v) = p.edit().putString("crashTimes", v).commit().let { }
+    var lastHeartbeat: String
+        get() = p.getString("lastHeartbeat", "Never")!!
+        set(v) = p.edit().putString("lastHeartbeat", v).apply()
+    var lastLogsUpload: String
+        get() = p.getString("lastLogsUpload", "")!!
+        set(v) = p.edit().putString("lastLogsUpload", v).apply()
+    var lastLaunchedVersion: Int
+        get() = p.getInt("lastLaunchedVersion", 0)
+        set(v) = p.edit().putInt("lastLaunchedVersion", v).apply()
+}

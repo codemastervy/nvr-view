@@ -1,0 +1,83 @@
+package io.github.codemastervy.nvrview
+
+import io.github.codemastervy.nvrview.data.Mask
+import io.github.codemastervy.nvrview.model.Brand
+import io.github.codemastervy.nvrview.model.Camera
+import io.github.codemastervy.nvrview.model.Nvr
+import io.github.codemastervy.nvrview.model.StreamKind
+import io.github.codemastervy.nvrview.stream.Presets
+import io.github.codemastervy.nvrview.stream.RtspProbe
+import io.github.codemastervy.nvrview.stream.UrlBuilder
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TemplatesTest {
+    private val reolink = Presets.byId("reolink-preview")!!
+    private val nvr = Nvr("n1", "Home", Brand.REOLINK, "192.168.1.50", 554, 8000, "admin", channels = 8,
+        presetId = reolink.id, mainTemplate = reolink.main, subTemplate = reolink.sub)
+
+    @Test fun reolinkMatchesOfficialFormat() {
+        assertEquals("rtsp://admin:pw@192.168.1.50:554/Preview_02_main", UrlBuilder.render(nvr.mainTemplate, nvr, "pw", 2, StreamKind.MAIN))
+        assertEquals("rtsp://admin:pw@192.168.1.50:554/Preview_12_sub", UrlBuilder.render(nvr.subTemplate, nvr, "pw", 12, StreamKind.SUB))
+    }
+
+    @Test fun credentialsAreUrlEncoded() {
+        val u = UrlBuilder.render(nvr.mainTemplate, nvr.copy(username = "a b"), "p@ss:w/rd#1", 1, StreamKind.MAIN)
+        assertEquals("rtsp://a%20b:p%40ss%3Aw%2Frd%231@192.168.1.50:554/Preview_01_main", u)
+    }
+
+    @Test fun provisionPlaceholders() {
+        val p = Presets.byId("provision-chid-tcp")!!
+        assertEquals("rtsp://admin:x@10.0.0.9:554/chID=3&streamType=sub&linkType=tcp",
+            UrlBuilder.render(p.sub, nvr.copy(host = "10.0.0.9"), "x", 3, StreamKind.SUB))
+        val h = Presets.byId("provision-streaming-channels")!!
+        assertEquals("rtsp://admin:x@10.0.0.9:554/Streaming/channels/402", UrlBuilder.render(h.sub, nvr.copy(host = "10.0.0.9"), "x", 4, StreamKind.SUB))
+        assertEquals("rtsp://u:p@h:554/x/2/1/main/1/0", UrlBuilder.render("rtsp://{user}:{pass}@{ip}:{port}/x/{ch}/{ch0}/{stream}/{streamnum}/{stream0}", nvr.copy(username = "u", host = "h"), "p", 2, StreamKind.MAIN))
+        assertEquals("rtsp://u:p@h:554/x/2/1/sub/2/1", UrlBuilder.render("rtsp://{user}:{pass}@{ip}:{port}/x/{ch}/{ch0}/{stream}/{streamnum}/{stream0}", nvr.copy(username = "u", host = "h"), "p", 2, StreamKind.SUB))
+    }
+
+    @Test fun everyPresetHasPlaceholdersOrIsManual() {
+        for (p in Presets.all) {
+            if (p.main.isEmpty()) continue
+            assertTrue(p.id, p.main.contains("{ip}") && p.main.contains("{pass}"))
+            assertTrue(p.id, p.sub.isNotEmpty())
+        }
+        assertTrue(Presets.forBrand(Brand.PROVISION).size >= 6)
+    }
+
+    @Test fun onvifUriGetsCredentialsAndOverridesTemplate() {
+        val cam = Camera("c", "n1", 1, "Cam", onvifMainUri = "rtsp://192.168.1.50:554/h264Preview_01_main", onvifSubUri = null)
+        assertEquals("rtsp://admin:pw@192.168.1.50:554/h264Preview_01_main", UrlBuilder.forCamera(nvr, cam, "pw", StreamKind.MAIN))
+        // No sub URI → falls back to main
+        assertEquals("rtsp://admin:pw@192.168.1.50:554/h264Preview_01_main", UrlBuilder.forCamera(nvr, cam, "pw", StreamKind.SUB))
+        assertEquals("rtsp://x:y@h/a", UrlBuilder.withCredentials("rtsp://x:y@h/a", "admin", "pw"))
+    }
+
+    @Test fun maskHidesPasswords() {
+        Mask.register("Sup3rSecret")
+        val m = Mask.text("rtsp://admin:Sup3rSecret@1.2.3.4/Preview_01_main and token=abc and later Sup3rSecret")
+        assertFalse(m, m.contains("Sup3rSecret"))
+        assertFalse(m.contains("abc"))
+        assertTrue(m.contains("rtsp://admin:****@1.2.3.4"))
+    }
+
+    @Test fun digestAuthMatchesRfc2617Example() {
+        // RFC 2617 section 3.5 example
+        val ha1 = RtspProbe.md5("Mufasa:testrealm@host.com:Circle Of Life")
+        val ha2 = RtspProbe.md5("GET:/dir/index.html")
+        val resp = RtspProbe.md5("$ha1:dcd98b7102dd2f0e8b11d0f600bfb0c093:00000001:0a4f113b:auth:$ha2")
+        assertEquals("6629fae49393a05397450978507c4ef1", resp)
+        val hdr = RtspProbe.buildAuth(listOf("Digest realm=\"r\", nonce=\"n\""), "u", "p", "DESCRIBE", "rtsp://h/x")!!
+        val expected = RtspProbe.md5("${RtspProbe.md5("u:r:p")}:n:${RtspProbe.md5("DESCRIBE:rtsp://h/x")}")
+        assertTrue(hdr, hdr.contains("response=\"$expected\""))
+        assertTrue(RtspProbe.buildAuth(listOf("Basic realm=\"x\""), "u", "p", "DESCRIBE", "/")!!.startsWith("Basic "))
+    }
+
+    @Test fun sdpCodec() {
+        val sdp = "v=0\r\nm=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\n"
+        assertEquals("H.265", RtspProbe.codecFromSdp(sdp.replace("\r", "")))
+        assertEquals("H.264", RtspProbe.codecFromSdp("m=video 0 RTP/AVP 96\na=rtpmap:96 H264/90000"))
+    }
+}
