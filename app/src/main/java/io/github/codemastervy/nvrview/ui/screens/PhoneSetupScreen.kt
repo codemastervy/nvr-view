@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,10 +52,29 @@ fun qrBitmap(text: String, size: Int = 512): Bitmap {
 @Composable
 fun PhoneSetupScreen(onDone: () -> Unit) {
     val app = NvrViewApp.instance
-    val server = remember { runCatching { SetupServer.startOn(app) }.onFailure { AppLog.e("Web", "Couldn't start the setup page", it) }.getOrNull() }
-    DisposableEffect(server) { onDispose { server?.stop(); AppLog.i("Web", "Phone setup page stopped") } }
+    // The server only runs while this screen is actually visible: it stops when the app goes to the
+    // background (Home button, another app) and starts again with a new token when it comes back.
+    var server by remember { androidx.compose.runtime.mutableStateOf<SetupServer?>(null) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        fun start() {
+            if (server == null) server = runCatching { SetupServer.startOn(app) }
+                .onFailure { AppLog.e("Web", "Couldn't start the setup page", it) }.getOrNull()
+        }
+        fun stop() { server?.let { it.stop(); AppLog.i("Web", "Phone setup page stopped") }; server = null }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> start()
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> stop()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); stop() }
+    }
     val cfg by app.config.config.collectAsState()
-    val event by (server?.lastEvent ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsState()
+    val noEvents = remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }
+    val event by (server?.lastEvent ?: noEvents).collectAsState()
     val url = server?.url()
     val f = remember { FocusRequester() }
     Row(Modifier.fillMaxSize().background(Palette.bg).padding(48.dp), horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.CenterVertically) {

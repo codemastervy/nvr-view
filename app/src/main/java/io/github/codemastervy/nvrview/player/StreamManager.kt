@@ -86,6 +86,8 @@ class StreamEntry internal constructor(
     internal var view: TextureView? = null
     internal var lastRendered = 0
     internal var lastFrameAt = 0L
+    /** Frames stopped for a few seconds but the player hasn't given up yet. */
+    internal var stalled = false
     internal var startedAt = 0L
     internal var lastThumbAt = 0L
     internal var wolSentAt = 0L
@@ -233,6 +235,7 @@ class StreamManager(
         val nvr = config.current.nvr(cam.nvrId) ?: return
         e.lastRendered = 0
         e.lastFrameAt = 0
+        e.stalled = false
         AppLog.i("Stream", "${e.key}: connecting ${Mask.text(url)} via ${cam.transport}")
 
         val player = ExoPlayer.Builder(context)
@@ -349,19 +352,27 @@ class StreamManager(
                 e.lastRendered = rendered
                 e.lastFrameAt = now
                 markSeen(cam.id)
+                if (e.stalled) {
+                    e.stalled = false
+                    e.status.update { it.copy(state = LiveState.LIVE, message = null) }
+                }
             }
             val dt = (now - lastT).coerceAtLeast(1)
             val fps = (rendered - lastCount).coerceAtLeast(0) * 1000f / dt
             lastCount = rendered; lastT = now
             e.status.update { it.copy(fps = fps) }
             val st = e.status.value.state
-            if (st == LiveState.LIVE && e.lastFrameAt > 0 && now - e.lastFrameAt > 12_000) {
+            if (st == LiveState.LIVE && !e.stalled && e.lastFrameAt > 0 && now - e.lastFrameAt > 5_000) {
+                e.stalled = true
+                e.status.update { it.copy(state = LiveState.RECONNECTING, message = "Picture paused. Waiting for the camera…") }
+            }
+            if (e.stalled && now - e.lastFrameAt > 12_000) {
                 AppLog.w("Stream", "${e.key}: picture frozen for 12 s, reloading")
                 markOffline(cam.id, "The picture froze. Reconnecting…", "watchdog: no frames 12 s")
                 scheduleRetry(e, "The picture froze. Reconnecting…", "watchdog", config.current.nvr(cam.nvrId) ?: return)
                 return
             }
-            if ((st == LiveState.CONNECTING || st == LiveState.RECONNECTING) && now - e.startedAt > 20_000) {
+            if (!e.stalled && (st == LiveState.CONNECTING || st == LiveState.RECONNECTING) && now - e.startedAt > 20_000) {
                 AppLog.w("Stream", "${e.key}: no picture after 20 s, retrying")
                 val msg = "The camera isn't sending video."
                 markOffline(cam.id, msg, "watchdog: connect timeout 20 s")
