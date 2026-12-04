@@ -340,19 +340,6 @@ fun ToolButton(
     }
 }
 
-/** n×n grid glyph (capped at 4 cells per side so it stays legible). */
-@Composable
-fun GridGlyph(n: Int, color: Color) {
-    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-        val cells = n.coerceIn(1, 4)
-        val gap = size.width * 0.12f
-        val cell = (size.width - gap * (cells - 1)) / cells
-        for (r in 0 until cells) for (c in 0 until cells) {
-            drawRect(color, topLeft = androidx.compose.ui.geometry.Offset(c * (cell + gap), r * (cell + gap)),
-                size = androidx.compose.ui.geometry.Size(cell, cell))
-        }
-    }
-}
 
 /** Three-slider settings glyph. */
 @Composable

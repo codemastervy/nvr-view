@@ -14,7 +14,7 @@ class NvrOpsTest {
         assertEquals(4, cfg.cameras.size)
         val renamed = cfg.cameras.first { it.channel == 2 }.copy(name = "Driveway")
         cfg = NvrOps.updateCamera(cfg, renamed)
-        cfg = cfg.copy(layouts = listOf(LayoutPreset("l", "L", 2, cfg.cameras.map { it.id })))
+        cfg = cfg.copy(layouts = listOf(LayoutPreset("l", "L", cfg.cameras.map { it.id })))
         cfg = NvrOps.syncCameras(cfg.copy(nvrs = listOf(Nvr("a", "Reo", channels = 2))), Nvr("a", "Reo", channels = 2))
         assertEquals(2, cfg.cameras.size)
         assertEquals("Driveway", cfg.cameras.first { it.channel == 2 }.name)
@@ -35,6 +35,6 @@ class NvrOpsTest {
         val cfg = NvrOps.syncCameras(AppConfig(nvrs = listOf(Nvr("a", "R", channels = 3))), Nvr("a", "R", channels = 3))
         assertEquals(3, LayoutOps.resolve(cfg, "all").cameras.size)
         assertEquals("all", LayoutOps.resolve(cfg, "missing").key)
-        assertEquals(2, LayoutOps.autoGrid(3))
+        assertEquals(listOf(2, 1), LayoutOps.fitRows(3, 1920f, 1080f))
     }
 }

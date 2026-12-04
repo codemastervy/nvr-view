@@ -35,7 +35,6 @@
   ],
   "settings": {
     "homeLayout": "all",
-    "homeGrid": 3,
     "tourEnabled": false,
     "tourSeconds": 20,
     "decoderCap": 9,

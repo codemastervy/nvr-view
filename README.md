@@ -4,13 +4,10 @@ Live view of your security cameras on an Android TV. It connects straight to the
 
 The launcher label is **Cameras**. It works with Reolink, Provision-ISR, Hikvision/Dahua-style recorders and anything that speaks ONVIF, and with as many recorders as you like. Phones and tablets work too (touch is supported).
 
-- Opens straight to the camera grid. The home screen has just two buttons:
-  - **Grid** steps through 1, 2×2, 3×3, 4×4, 6×6, 8×8, 12×12 and 16×16, and the TV remembers the choice.
-  - **Settings**.
-- **Fit cameras to the screen** (Settings → Picture and tour, on by default): when a page has fewer cameras than the grid has squares, the empty squares disappear and the cameras grow to fill the screen. For example, 7 cameras on 8×8 show as rows of 3, 2 and 2. A full page looks the same as the normal grid.
-- Click a camera to open it full screen. In full screen, Left/Right switch cameras and Back returns to the grid. OK shows a small bar with Zoom +, Zoom −, Sound and Snapshot (when zoomed in, the arrows move the picture).
-- Grids play each camera's sub stream; full screen plays the main stream.
-- **Big grids:** a TV can only decode a limited number of live streams at once (Settings → Picture and tour → *Most cameras playing at once*, default 9). When a page has more cameras than that, tiles show each camera's latest still picture. The live slots then work through the page a few cameras at a time, refreshing each still. The camera you've selected is always live. With the default limit, a full 8×8 page refreshes every camera about every 40 seconds.
+- Opens straight to the cameras. There's nothing to configure: every camera is on screen, and the layout scales to however many there are. 4 cameras show as 2×2, 7 as rows of 3, 2 and 2, and 30 fill the screen in 5 rows of 6. The only button is **Settings**.
+- Click a camera to open it full screen. In full screen, Left/Right switch cameras and Back returns to the overview. OK shows a small bar with Zoom +, Zoom −, Sound and Snapshot (when zoomed in, the arrows move the picture).
+- The overview plays each camera's sub stream; full screen plays the main stream.
+- **Lots of cameras:** a TV can only decode a limited number of live streams at once (Settings → Picture and tour → *Most cameras playing at once*, default 9). With more cameras than that, tiles show each camera's latest still picture. The live slots then work through them a few cameras at a time, refreshing each still. The camera you've selected is always live. With the default limit, 64 cameras each refresh about every 40 seconds. Up to 256 cameras fit on one screen; beyond that, Channel ± changes page.
 - Other remote keys: Channel ± changes page, Play/Pause starts the tour, Menu opens Settings.
 - Reconnects on its own with back-off. A tile that drops shows "Reconnecting…" or "Offline" with the last time it was seen.
 - **Set up from my phone**: Settings shows a QR code. Scan it with a phone on the same Wi-Fi and a setup page opens on the phone, where you can add recorders, type passwords, rename and arrange cameras, take backups and read the logs.
@@ -193,8 +190,8 @@ See [`config.example.json`](config.example.json) for the full format. The main k
   "nvrs":   [ { "id", "name", "brand", "host", "rtspPort", "onvifPort", "username", "channels", "presetId", "mainTemplate", "subTemplate" } ],
   "cameras":[ { "id", "nvrId", "channel", "name", "hidden", "order", "groupId", "favourite", "quality", "transport" } ],
   "groups": [ { "id", "name", "order" } ],
-  "layouts":[ { "id", "name", "grid", "cameraIds", "groupId" } ],
-  "settings": { "homeLayout", "homeGrid", "tourEnabled", "tourSeconds", "decoderCap", "showClock", "autoUpdate", "...": "…" }
+  "layouts":[ { "id", "name", "cameraIds", "groupId" } ],
+  "settings": { "homeLayout", "tourEnabled", "tourSeconds", "decoderCap", "showClock", "autoUpdate", "...": "…" }
 }
 ```
 

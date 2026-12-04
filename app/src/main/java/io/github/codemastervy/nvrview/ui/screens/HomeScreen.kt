@@ -52,7 +52,6 @@ import io.github.codemastervy.nvrview.ui.Route
 import io.github.codemastervy.nvrview.ui.TextDialog
 import io.github.codemastervy.nvrview.ui.TvButton
 import io.github.codemastervy.nvrview.ui.ToolButton
-import io.github.codemastervy.nvrview.ui.GridGlyph
 import io.github.codemastervy.nvrview.ui.SlidersGlyph
 import androidx.compose.ui.focus.onFocusChanged
 import io.github.codemastervy.nvrview.ui.rememberStream
@@ -67,11 +66,11 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
     val s = cfg.settings
     val scope = rememberCoroutineScope()
     val source = LayoutOps.resolve(cfg, session.layoutKey ?: s.homeLayout)
-    val grid = (session.grid ?: source.grid ?: s.homeGrid).coerceIn(1, LayoutOps.MAX_GRID)
-    val perPage = grid * grid
+    // No grid sizes: every camera is on screen and the layout scales to how many there are.
+    val perPage = LayoutOps.MAX_TILES
     val cams = source.cameras
     val pages = ((cams.size + perPage - 1) / perPage).coerceAtLeast(1)
-    var page by rememberSaveable(source.key, grid) { mutableIntStateOf(0) }
+    var page by rememberSaveable(source.key) { mutableIntStateOf(0) }
     if (page >= pages) page = 0
     val tour = session.tour ?: s.tourEnabled
     val firstTile = remember { FocusRequester() }
@@ -100,16 +99,6 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
         }
     }
 
-    /** Grid button: step to the next size and remember it for next time. Reads the grid at click time. */
-    val currentGrid = androidx.compose.runtime.rememberUpdatedState(grid)
-    val nextGrid: () -> Unit = {
-        val sizes = LayoutOps.gridSizes
-        val cur = currentGrid.value
-        val next = sizes.firstOrNull { it > cur } ?: sizes.first()
-        session.grid = next
-        scope.launch { app.config.update { it.copy(settings = it.settings.copy(homeGrid = next)) } }
-    }
-
     fun openFull(cam: Camera) { session.lastOpened = cam.id; nav.go(Route.Fullscreen(cam.id, cams.map { it.id })) }
     // Focus starts on the camera last opened full screen (if it's on this page), otherwise the first one.
     val focusTarget = pageCams.firstOrNull { it.id == session.lastOpened }?.id ?: pageCams.firstOrNull()?.id
@@ -134,12 +123,11 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
                     add("${cams.size} camera" + if (cams.size == 1) "" else "s")
                     if (pages > 1) add("page ${page + 1} of $pages")
                     if (tour && pages > 1) add("touring")
-                    if (grid >= 12 && focusedName != null) add(focusedName)
+                    if (pageCams.size > 100 && focusedName != null) add(focusedName)
                 }.joinToString("  ·  ")
                 Text(sub, fontSize = 13.sp, color = Palette.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ToolButton(LayoutOps.gridLabel(grid), nextGrid) { GridGlyph(grid, it) }
                 ToolButton("Settings", { nav.go(Route.Settings) }) { SlidersGlyph(it) }
                 if (s.showClock) Clock(Modifier.padding(start = 12.dp), size = 18)
             }
@@ -153,11 +141,9 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
                 EmptyHome(cfg.nvrs.isEmpty(), source, onSetup = { nav.go(if (cfg.nvrs.isEmpty()) Route.Onboarding else Route.Cameras) })
             } else {
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                    // Fit: only the cameras on this page, sized to fill the space. Otherwise a fixed n×n grid.
-                    val rows: List<Int> = if (s.fitGrid) LayoutOps.fitRows(pageCams.size, maxWidth.value, maxHeight.value)
-                        else List(grid) { grid }
-                    val dense = maxOf(rows.size, rows.maxOrNull() ?: 1)   // text sizes follow the busiest row
-                    val tileGrid = if (s.fitGrid) dense else grid
+                    // Only the cameras there are, sized to fill the space.
+                    val rows: List<Int> = LayoutOps.fitRows(pageCams.size, maxWidth.value, maxHeight.value)
+                    val tileGrid = maxOf(rows.size, rows.maxOrNull() ?: 1)   // text sizes follow the busiest row
                     val gap = if (tileGrid <= 4) 3.dp else 2.dp
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
                         var start = 0
@@ -184,7 +170,7 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
                         }
                     }
                 }
-                // Not keyed on grid: the Grid button keeps focus so it can be pressed again.
+                // Focus the remembered camera when the page or view changes.
                 LaunchedEffect(page, source.key) { runCatching { firstTile.requestFocus() } }
             }
         }
@@ -195,7 +181,6 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
 /** Per-visit view state (survives going full-screen and back, reset on app restart). */
 class HomeSession {
     var layoutKey by mutableStateOf<String?>(null)
-    var grid by mutableStateOf<Int?>(null)
     var tour by mutableStateOf<Boolean?>(null)
     var lastOpened by mutableStateOf<String?>(null)
 }

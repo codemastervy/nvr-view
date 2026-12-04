@@ -88,8 +88,6 @@ fun DisplayScreen() {
             val sources = LayoutOps.sources(cfg)
             ChoiceItem("Home layout (shown when the app opens)", null, sources, LayoutOps.resolve(cfg, s.homeLayout), { it.name }) { src -> set { it.copy(homeLayout = src.key) } }
         }
-        item { ChoiceItem("Default grid", "Bigger than the TV can play live? Still pictures refresh in turn.", LayoutOps.gridSizes, s.homeGrid, { LayoutOps.gridLabel(it) }) { g -> set { it.copy(homeGrid = g) } } }
-        item { ToggleItem("Fit cameras to the screen", "No empty squares: if a page has fewer cameras than the grid, they grow to fill it", s.fitGrid) { v -> set { it.copy(fitGrid = v) } } }
         item { ToggleItem("Fill the tile (crop)", "Off = show the whole picture with black bars", s.crop) { v -> set { it.copy(crop = v) } } }
         section("Tour mode")
         item { ToggleItem("Start with tour on", "Pages through cameras automatically. Play/Pause on the remote toggles it.", s.tourEnabled) { v -> set { it.copy(tourEnabled = v) } } }
@@ -215,12 +213,12 @@ fun LayoutsScreen(nav: Nav) {
     val cfg by app.config.config.collectAsState()
     val scope = rememberCoroutineScope()
     var deleting by remember { mutableStateOf<String?>(null) }
-    SettingsPage("Saved layouts", "A layout = which cameras + which grid. Tip: on the home screen, Cameras ▾ › Save what's on screen.") {
-        item { RowItem("+ New layout", null) { nav.go(Route.LayoutEdit(null)) } }
+    SettingsPage("Saved views", "A view is a set of cameras. Turn on \"Show when the app opens\" to use one on the home screen.") {
+        item { RowItem("+ New view", null) { nav.go(Route.LayoutEdit(null)) } }
         cfg.layouts.forEach { l ->
             item(key = l.id) {
                 val home = cfg.settings.homeLayout == l.id
-                RowItem(l.name + if (home) "  (home)" else "", "${LayoutOps.gridLabel(l.grid)} · ${if (l.cameraIds.isEmpty()) "all cameras" else "${count(l.cameraIds.size, "camera")}"} · long-press to delete",
+                RowItem(l.name + if (home) "  (home)" else "", "${if (l.cameraIds.isEmpty()) "all cameras" else "${count(l.cameraIds.size, "camera")}"} · long-press to delete",
                     onLongClick = { deleting = l.id }) { nav.go(Route.LayoutEdit(l.id)) }
             }
         }
@@ -239,18 +237,17 @@ fun LayoutEditScreen(nav: Nav, id: String?) {
     val app = NvrViewApp.instance
     val cfg by app.config.config.collectAsState()
     val scope = rememberCoroutineScope()
-    var layout by remember(id) { mutableStateOf(cfg.layouts.firstOrNull { it.id == id } ?: io.github.codemastervy.nvrview.model.LayoutPreset(Ids.new("layout"), "New layout", 2)) }
+    var layout by remember(id) { mutableStateOf(cfg.layouts.firstOrNull { it.id == id } ?: io.github.codemastervy.nvrview.model.LayoutPreset(Ids.new("layout"), "New view")) }
     fun persist(l: io.github.codemastervy.nvrview.model.LayoutPreset) {
         layout = l
         scope.launch { app.config.update { c -> c.copy(layouts = if (c.layouts.any { it.id == l.id }) c.layouts.map { if (it.id == l.id) l else it } else c.layouts + l) } }
     }
     SettingsPage(layout.name, "Changes are saved as you go. Ticked cameras are shown in the order you ticked them.") {
         item { TextItem("Name", layout.name) { persist(layout.copy(name = it.trim().ifEmpty { layout.name })) } }
-        item { ChoiceItem("Grid", null, LayoutOps.gridSizes, layout.grid, { LayoutOps.gridLabel(it) }) { persist(layout.copy(grid = it)) } }
         item {
-            ToggleItem("Use as home layout", "Shown when the app opens", cfg.settings.homeLayout == layout.id) { on ->
+            ToggleItem("Show when the app opens", "The home screen shows these cameras", cfg.settings.homeLayout == layout.id) { on ->
                 persist(layout)
-                scope.launch { app.config.update { it.copy(settings = it.settings.copy(homeLayout = if (on) layout.id else "all", homeGrid = layout.grid)) } }
+                scope.launch { app.config.update { it.copy(settings = it.settings.copy(homeLayout = if (on) layout.id else "all")) } }
             }
         }
         section("Cameras (none ticked = all cameras)")

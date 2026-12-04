@@ -66,7 +66,6 @@ data class LayoutPreset(
     val id: String,
     val name: String,
     /** 1..4 → 1x1 .. 4x4. */
-    val grid: Int = 2,
     /** Explicit cameras in order; empty means "all visible cameras" (optionally of [groupId]). */
     val cameraIds: List<String> = emptyList(),
     val groupId: String? = null,
@@ -76,7 +75,6 @@ data class LayoutPreset(
 data class Settings(
     /** "all", "favourites", "group:<id>" or a LayoutPreset id. */
     val homeLayout: String = "all",
-    val homeGrid: Int = 2,
     val tourEnabled: Boolean = false,
     val tourSeconds: Int = 20,
     val decoderCap: Int = 9,
@@ -85,8 +83,6 @@ data class Settings(
     val showStats: Boolean = false,
     val showStatusBanner: Boolean = true,
     val crop: Boolean = false,
-    /** No empty squares: the cameras on the page grow to fill the screen. */
-    val fitGrid: Boolean = true,
     val updateOwner: String = "",
     val updateRepo: String = "",
     val checkUpdatesOnLaunch: Boolean = true,
