@@ -43,7 +43,7 @@ fun SettingsScreen(nav: Nav) {
         item { RowItem("Set up from my phone", "Easiest: scan a QR code and change everything on your phone") { nav.go(Route.PhoneSetup) } }
         item { RowItem("Recorders", "Add, test or remove a camera recorder") { nav.go(Route.NvrList) } }
         item { RowItem("Cameras and rooms", "Names, order, rooms, saved views") { nav.go(Route.CameraMenu) } }
-        item { RowItem("Picture and tour", "Grid size, tour, what's shown on the picture") { nav.go(Route.Display) } }
+        item { RowItem("Picture and tour", "Tour, clock and how the picture fills the tile") { nav.go(Route.Display) } }
         item { RowItem("Help", "Status, updates, backups, logs for your helper") { nav.go(Route.Help) } }
     }
 }

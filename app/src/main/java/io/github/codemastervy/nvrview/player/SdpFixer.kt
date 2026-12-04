@@ -28,6 +28,15 @@ object SdpFixer {
     /** Learned params, keyed by [key] of the stream URL. */
     val learned = ConcurrentHashMap<String, VideoParams>()
 
+    /** The last raw stream description seen per stream (for the diagnostic report), keyed by [key]. */
+    val lastSdp = ConcurrentHashMap<String, String>()
+    private const val MAX_SDP = 32
+
+    fun recordSdp(key: String, sdp: String) {
+        if (lastSdp.size >= MAX_SDP && !lastSdp.containsKey(key)) lastSdp.keys.firstOrNull()?.let { lastSdp.remove(it) }
+        lastSdp[key] = sdp.take(4000)
+    }
+
     /** host:port/path?query, without credentials, so Media3's request URL and ours match. */
     fun key(url: String): String {
         val noScheme = url.trim().substringAfter("://")

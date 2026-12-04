@@ -127,7 +127,7 @@ For a recorder that's already added, **Find cameras automatically** on its page 
 | Username / password | A recorder user. It's better to make a separate **view-only** user for the TV than to use admin. |
 | Channels | How many camera inputs. One camera per channel is created automatically. |
 
-Each camera row has a **Test** button. It connects, shows a picture, and if it fails it shows the exact error in plain English (wrong password, not found, unreachable, codec not supported…). Settings → Help → Diagnostics shows the exact URL tried (password masked), codec, resolution and transport.
+Each camera row has a **Test** button. It connects, shows a picture, and if it fails it shows the exact error in plain English (wrong password, not found, unreachable, codec not supported…). Settings → Help → Diagnostics shows the exact URL tried (password masked), codec, resolution and transport, plus the **stream description (SDP) exactly as the recorder sent it** (credentials masked) — so an unfamiliar recorder's format can be read straight from the phone setup page without any tools.
 
 **ONVIF discovery** (part of *Find cameras automatically*) logs in over ONVIF (WS-Security digest, with HTTP digest as fallback). It lists the recorder's video sources and fills in each camera's main and sub stream address. When the preset URLs don't work, use this.
 

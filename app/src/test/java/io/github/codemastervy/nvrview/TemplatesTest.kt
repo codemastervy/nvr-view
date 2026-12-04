@@ -222,4 +222,42 @@ class SdpFixerTest {
         f.payload(pps)
         org.junit.Assert.assertEquals("Z2QAMxE=", f.params()?.sps)
     }
+
+    @org.junit.Test fun h265NalCollectorReadsVpsSpsPpsFromAp() {
+        // 5MP+ Provision/TVT cameras often use H.265 and omit the setup data from the SDP.
+        val c = io.github.codemastervy.nvrview.player.SpropProbe.NalCollector(hevc = true)
+        val vps = byteArrayOf(0x40, 0x01, 0x0c, 0x01)                               // NAL type 32
+        val sps = byteArrayOf(0x42, 0x01, 0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte()) // type 33
+        val pps = byteArrayOf(0x44, 0x01, 0xC0.toByte())                             // type 34
+        // Aggregation packet (type 48): 2-byte header, then each NAL length-prefixed.
+        val ap = byteArrayOf(0x60, 0x01) +
+            byteArrayOf(0, vps.size.toByte()) + vps +
+            byteArrayOf(0, sps.size.toByte()) + sps +
+            byteArrayOf(0, pps.size.toByte()) + pps
+        c.payload(ap)
+        org.junit.Assert.assertTrue(c.complete())
+        val p = c.params()!!
+        org.junit.Assert.assertEquals("H265", p.codec)
+        org.junit.Assert.assertEquals("QgGqu8w=", p.sps)
+        org.junit.Assert.assertEquals("QAEMAQ==", p.vps)
+    }
+
+    @org.junit.Test fun h265NalCollectorRebuildsSpsFromFragments() {
+        val f = io.github.codemastervy.nvrview.player.SpropProbe.NalCollector(hevc = true)
+        f.payload(byteArrayOf(0x40, 0x01, 0x0c, 0x01))     // VPS, single NAL
+        f.payload(byteArrayOf(0x44, 0x01, 0xC0.toByte()))  // PPS, single NAL
+        // SPS split across two FU packets (type 49); the 2-byte NAL header is rebuilt.
+        f.payload(byteArrayOf(0x62, 0x01, (0x80 or 33).toByte(), 0xAA.toByte(), 0xBB.toByte()))
+        f.payload(byteArrayOf(0x62, 0x01, (0x40 or 33).toByte(), 0xCC.toByte()))
+        org.junit.Assert.assertTrue(f.complete())
+        org.junit.Assert.assertEquals("QgGqu8w=", f.params()?.sps)
+    }
+
+    @org.junit.Test fun recordSdpStoresUnderTheStreamKeyForDiagnostics() {
+        val url = "rtsp://admin:p%40ss@10.0.0.9:554/chID=3&streamType=main&linkType=tcp"
+        val sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n"
+        F.recordSdp(F.key(url), sdp)
+        // Diagnostics looks it up by the same key, computed from the credential-free camera URL.
+        org.junit.Assert.assertEquals(sdp, F.lastSdp[F.key("rtsp://10.0.0.9/chID=3&streamType=main&linkType=tcp")])
+    }
 }

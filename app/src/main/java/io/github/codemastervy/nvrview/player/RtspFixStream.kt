@@ -81,8 +81,10 @@ class RtspFixStream(
         while (got < length) { val n = src.read(body, got, length - got); if (n < 0) break; got += n }
         val bodyText = String(body, 0, got, Charsets.ISO_8859_1)
         if (bodyText.trimStart().startsWith("v=")) {
+            val key = requestUrl()?.let { runCatching { SdpFixer.key(it) }.getOrNull() }
+            if (key != null) SdpFixer.recordSdp(key, bodyText)
             val fixed = runCatching {
-                val r = SdpFixer.fix(bodyText, stripAudio, requestUrl()?.let { SdpFixer.learned[SdpFixer.key(it)] })
+                val r = SdpFixer.fix(bodyText, stripAudio, key?.let { SdpFixer.learned[it] })
                 if (r.changes.isNotEmpty()) io.github.codemastervy.nvrview.data.AppLog.i("Stream", "Fixed the stream description: ${r.changes.joinToString(", ")}")
                 r.sdp
             }.getOrNull()

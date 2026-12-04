@@ -10,6 +10,7 @@ import io.github.codemastervy.nvrview.data.LogLine
 import io.github.codemastervy.nvrview.data.Mask
 import io.github.codemastervy.nvrview.model.AppConfig
 import io.github.codemastervy.nvrview.model.StreamKind
+import io.github.codemastervy.nvrview.player.SdpFixer
 import io.github.codemastervy.nvrview.util.NetInfo
 
 /** Builds the diagnostic bundle: version, network, per-camera status, errors, log, masked config. */
@@ -38,7 +39,14 @@ object Diagnostics {
                 appendLine("    codec ${h?.codec ?: "?"} res ${h?.resolution ?: "?"}")
                 h?.lastError?.let { appendLine("    last error: $it") }
                 h?.lastTechnical?.let { appendLine("    detail: $it") }
-                for (k in StreamKind.entries) appendLine("    $k url: ${Mask.text(app.streams.urlFor(cfg, cam, k) ?: "-")}")
+                for (k in StreamKind.entries) {
+                    val url = app.streams.urlFor(cfg, cam, k)
+                    appendLine("    $k url: ${Mask.text(url ?: "-")}")
+                    url?.let { SdpFixer.lastSdp[SdpFixer.key(it)] }?.let { sdp ->
+                        appendLine("    $k stream description (as the recorder sent it):")
+                        Mask.text(sdp).trim().lines().forEach { appendLine("      $it") }
+                    }
+                }
             }
             appendLine()
             appendLine("== Recent errors ==")
