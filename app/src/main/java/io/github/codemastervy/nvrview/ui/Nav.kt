@@ -21,6 +21,8 @@ sealed interface Route {
     data object PhoneSetup : Route
     data object Onboarding : Route
     data object Admin : Route
+    data object CameraMenu : Route
+    data object Help : Route
 }
 
 class Nav(start: Route = Route.Home) {

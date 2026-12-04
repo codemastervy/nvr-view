@@ -51,6 +51,10 @@ import io.github.codemastervy.nvrview.ui.Palette
 import io.github.codemastervy.nvrview.ui.Route
 import io.github.codemastervy.nvrview.ui.TextDialog
 import io.github.codemastervy.nvrview.ui.TvButton
+import io.github.codemastervy.nvrview.ui.ToolButton
+import io.github.codemastervy.nvrview.ui.GridGlyph
+import io.github.codemastervy.nvrview.ui.SlidersGlyph
+import androidx.compose.ui.focus.onFocusChanged
 import io.github.codemastervy.nvrview.ui.rememberStream
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,16 +67,15 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
     val s = cfg.settings
     val scope = rememberCoroutineScope()
     val source = LayoutOps.resolve(cfg, session.layoutKey ?: s.homeLayout)
-    val grid = (session.grid ?: source.grid ?: s.homeGrid).coerceIn(1, 4)
+    val grid = (session.grid ?: source.grid ?: s.homeGrid).coerceIn(1, LayoutOps.MAX_GRID)
     val perPage = grid * grid
     val cams = source.cameras
     val pages = ((cams.size + perPage - 1) / perPage).coerceAtLeast(1)
     var page by rememberSaveable(source.key, grid) { mutableIntStateOf(0) }
     if (page >= pages) page = 0
     val tour = session.tour ?: s.tourEnabled
-    var showLayouts by remember { mutableStateOf(false) }
-    var savePreset by remember { mutableStateOf(false) }
     val firstTile = remember { FocusRequester() }
+    var focusedId by remember { mutableStateOf<String?>(null) }
 
     // Tour mode: page through the cameras.
     LaunchedEffect(tour, pages, s.tourSeconds) {
@@ -80,53 +83,89 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
         while (true) { delay(s.tourSeconds.coerceAtLeast(5) * 1000L); page = (page + 1) % pages }
     }
 
-    fun openFull(cam: Camera) = nav.go(Route.Fullscreen(cam.id, cams.map { it.id }))
+    val pageCams = cams.drop(page * perPage).take(perPage)
+    // A TV can only decode a handful of streams at once. When the page has more cameras than that,
+    // tiles show still pictures and the live slots cycle through them; the focused tile is always live.
+    val cap = s.decoderCap.coerceIn(1, 16)
+    val rotating = pageCams.size > cap
+    var liveIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val pageKey = pageCams.joinToString(",") { it.id }
+    LaunchedEffect(pageKey, rotating, cap) {
+        if (!rotating) return@LaunchedEffect
+        val batch = (cap - 1).coerceAtLeast(1)
+        // Cameras without any picture yet go first so the wall fills quickly.
+        val order = pageCams.sortedBy { if (app.streams.thumbFile(it.id).exists()) 1 else 0 }.map { it.id }
+        while (true) {
+            for (chunk in order.chunked(batch)) { liveIds = chunk.toSet(); delay(5000) }
+        }
+    }
+
+    /** Grid button: step to the next size and remember it for next time. Reads the grid at click time. */
+    val currentGrid = androidx.compose.runtime.rememberUpdatedState(grid)
+    val nextGrid: () -> Unit = {
+        val sizes = LayoutOps.gridSizes
+        val cur = currentGrid.value
+        val next = sizes.firstOrNull { it > cur } ?: sizes.first()
+        session.grid = next
+        scope.launch { app.config.update { it.copy(settings = it.settings.copy(homeGrid = next)) } }
+    }
+
+    fun openFull(cam: Camera) { session.lastOpened = cam.id; nav.go(Route.Fullscreen(cam.id, cams.map { it.id })) }
+    // Focus starts on the camera last opened full screen (if it's on this page), otherwise the first one.
+    val focusTarget = pageCams.firstOrNull { it.id == session.lastOpened }?.id ?: pageCams.firstOrNull()?.id
 
     Column(
         Modifier.fillMaxSize().background(Palette.bg).onPreviewKeyEvent { ev ->
             if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             when (ev.key) {
-                Key.One, Key.NumPad1 -> { session.grid = 1; true }
-                Key.Two, Key.NumPad2 -> { session.grid = 2; true }
-                Key.Three, Key.NumPad3 -> { session.grid = 3; true }
-                Key.Four, Key.NumPad4 -> { session.grid = 4; true }
                 Key.ChannelUp, Key.PageDown, Key.MediaNext, Key.MediaFastForward -> { page = (page + 1) % pages; true }
                 Key.ChannelDown, Key.PageUp, Key.MediaPrevious, Key.MediaRewind -> { page = (page - 1 + pages) % pages; true }
-                Key.Menu, Key.Guide -> { showLayouts = true; true }
                 Key.MediaPlayPause, Key.MediaPlay -> { session.tour = !tour; true }
+                Key.Menu -> { nav.go(Route.Settings); true }
                 else -> false
             }
         }
     ) {
-        TopBar(
-            title = source.name + if (pages > 1) "  ·  page ${page + 1} of $pages" else "",
-            settings = s,
-            grid = grid,
-            tour = tour,
-            onLayouts = { showLayouts = true },
-            onGrid = { session.grid = if (grid >= 4) 1 else grid + 1 },
-            onTour = { session.tour = !tour },
-            onPage = if (pages > 1) ({ page = (page + 1) % pages }) else null,
-            onSettings = { nav.go(Route.Settings) },
-        )
-        if (s.motd.isNotBlank()) {
-            Text(s.motd, fontSize = 18.sp, color = Color.Black, modifier = Modifier.fillMaxWidth().background(Palette.accent).padding(horizontal = 24.dp, vertical = 6.dp))
+        val focusedName = cams.firstOrNull { it.id == focusedId }?.name
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(source.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = buildList {
+                    add("${cams.size} camera" + if (cams.size == 1) "" else "s")
+                    if (pages > 1) add("page ${page + 1} of $pages")
+                    if (tour && pages > 1) add("touring")
+                    if (grid >= 12 && focusedName != null) add(focusedName)
+                }.joinToString("  ·  ")
+                Text(sub, fontSize = 13.sp, color = Palette.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ToolButton(LayoutOps.gridLabel(grid), nextGrid) { GridGlyph(grid, it) }
+                ToolButton("Settings", { nav.go(Route.Settings) }) { SlidersGlyph(it) }
+                if (s.showClock) Clock(Modifier.padding(start = 12.dp), size = 18)
+            }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        if (s.motd.isNotBlank()) {
+            Text(s.motd, fontSize = 14.sp, color = Palette.text,
+                modifier = Modifier.fillMaxWidth().background(Palette.surfaceHi).padding(horizontal = 20.dp, vertical = 6.dp))
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
             if (cams.isEmpty()) {
                 EmptyHome(cfg.nvrs.isEmpty(), source, onSetup = { nav.go(if (cfg.nvrs.isEmpty()) Route.Onboarding else Route.Cameras) })
             } else {
-                val pageCams = cams.drop(page * perPage).take(perPage)
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val gap = if (grid <= 4) 3.dp else 2.dp
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
                     for (r in 0 until grid) {
-                        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                             for (c in 0 until grid) {
                                 val cam = pageCams.getOrNull(r * grid + c)
-                                Box(Modifier.weight(1f).fillMaxSize()) {
+                                Box(Modifier.weight(1f).fillMaxSize().background(Color(0xFF050506))) {
                                     if (cam != null) key(cam.id) {
                                         CameraTile(
                                             cam, s, grid,
-                                            modifier = if (r == 0 && c == 0) Modifier.focusRequester(firstTile) else Modifier,
+                                            live = !rotating || cam.id in liveIds || cam.id == focusedId,
+                                            quiet = rotating,
+                                            modifier = (if (cam.id == focusTarget) Modifier.focusRequester(firstTile) else Modifier)
+                                                .onFocusChanged { if (it.isFocused || it.hasFocus) focusedId = cam.id },
                                             onClick = { openFull(cam) },
                                         )
                                     }
@@ -135,26 +174,11 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
                         }
                     }
                 }
-                LaunchedEffect(page, grid, source.key) { runCatching { firstTile.requestFocus() } }
+                // Not keyed on grid: the Grid button keeps focus so it can be pressed again.
+                LaunchedEffect(page, source.key) { runCatching { firstTile.requestFocus() } }
             }
         }
         if (s.showStatusBanner) StatusBanner(cfg)
-    }
-
-    if (showLayouts) {
-        val sources = LayoutOps.sources(cfg)
-        val options = sources + LayoutSource("__save", "+ Save what's on screen as a layout…", null, emptyList())
-        ChoiceDialog("Show which cameras?", options, options.firstOrNull { it.key == source.key }, { it.name + if (it.key != "__save") "  (${it.cameras.size})" else "" },
-            onDismiss = { showLayouts = false }) { picked ->
-            showLayouts = false
-            if (picked.key == "__save") savePreset = true else { session.layoutKey = picked.key; session.grid = null }
-        }
-    }
-    if (savePreset) TextDialog("Name for this layout", source.name, onDismiss = { savePreset = false }) { name ->
-        savePreset = false
-        val preset = LayoutPreset(Ids.new("layout"), name.ifBlank { "My layout" }, grid, cams.map { it.id })
-        scope.launch { app.config.update { it.copy(layouts = it.layouts + preset) } }
-        session.layoutKey = preset.id
     }
 }
 
@@ -163,45 +187,94 @@ class HomeSession {
     var layoutKey by mutableStateOf<String?>(null)
     var grid by mutableStateOf<Int?>(null)
     var tour by mutableStateOf<Boolean?>(null)
-}
-
-@Composable
-private fun TopBar(
-    title: String, settings: Settings, grid: Int, tour: Boolean,
-    onLayouts: () -> Unit, onGrid: () -> Unit, onTour: () -> Unit, onPage: (() -> Unit)?, onSettings: () -> Unit,
-) {
-    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            TvButton("Cameras ▾", onLayouts)
-            TvButton(LayoutOps.gridLabel(grid), onGrid)
-            if (onPage != null) TvButton("Next page", onPage)
-            TvButton(if (tour) "Tour: on" else "Tour: off", onTour)
-            TvButton("Settings", onSettings)
-            if (settings.showClock) Clock(Modifier.padding(start = 12.dp))
-        }
-    }
+    var lastOpened by mutableStateOf<String?>(null)
 }
 
 @Composable
 private fun EmptyHome(noNvrs: Boolean, source: LayoutSource, onSetup: () -> Unit) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (noNvrs) "No cameras set up yet" else "No cameras in \"${source.name}\"", fontSize = 30.sp, color = Palette.text, fontWeight = FontWeight.Bold)
-        Text(if (noNvrs) "Add your camera recorder to start." else "Pick other cameras with the Cameras button, or change this list in Settings.",
-            fontSize = 18.sp, color = Palette.textDim, modifier = Modifier.padding(16.dp))
+        Text(if (noNvrs) "No cameras yet" else "No cameras in ${source.name}", fontSize = 24.sp, color = Palette.text, fontWeight = FontWeight.SemiBold)
+        Text(if (noNvrs) "Add your camera recorder to get started." else "Choose which cameras to show in Settings.",
+            fontSize = 16.sp, color = Palette.textDim, modifier = Modifier.padding(top = 8.dp, bottom = 20.dp))
         val f = remember { FocusRequester() }
-        TvButton(if (noNvrs) "Set up cameras" else "Edit cameras", onSetup, primary = true, modifier = Modifier.focusRequester(f))
+        TvButton(if (noNvrs) "Add recorder" else "Open settings", onSetup, primary = true, modifier = Modifier.focusRequester(f))
         LaunchedEffect(Unit) { runCatching { f.requestFocus() } }
     }
 }
 
 @UnstableApi
 @Composable
-fun CameraTile(cam: Camera, s: Settings, grid: Int, modifier: Modifier, onClick: () -> Unit) {
+fun CameraTile(cam: Camera, s: Settings, grid: Int, live: Boolean, quiet: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    FocusSurface(
+        onClick = onClick, modifier = modifier.fillMaxSize(),
+        container = Color.Black, focusedContainer = Color.Black,
+        shape = androidx.compose.ui.graphics.RectangleShape,
+    ) {
+        if (live) {
+            val entry = rememberStream(cam.id, NvrViewApp.instance.streams.effectiveKind(cam, StreamKind.SUB))
+            LiveVideo(cam, entry, s, compact = grid >= 3, grid = grid, quiet = quiet)
+        } else {
+            StillTile(cam, s, grid)
+        }
+    }
+}
+
+/** Last saved picture of a camera, refreshed whenever a new one is saved. */
+@UnstableApi
+@Composable
+private fun Still(cam: Camera, s: Settings, alpha: Float = 1f) {
     val app = NvrViewApp.instance
-    val entry = rememberStream(cam.id, app.streams.effectiveKind(cam, StreamKind.SUB))
-    FocusSurface(onClick = onClick, modifier = modifier.fillMaxSize(), container = Color.Black, focusedContainer = Color.Black) {
-        LiveVideo(cam, entry, s, compact = grid >= 3)
+    val thumbs by app.streams.thumbs.collectAsState()
+    val file = app.streams.thumbFile(cam.id)
+    if (!file.exists()) return
+    val key = cam.id + "@" + (thumbs[cam.id] ?: file.lastModified())
+    var shown by remember { mutableStateOf<String?>(null) }
+    coil3.compose.AsyncImage(
+        model = coil3.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(file)
+            .memoryCacheKey(key).placeholderMemoryCacheKey(shown)
+            .diskCachePolicy(coil3.request.CachePolicy.DISABLED)
+            .listener(onSuccess = { _, _ -> shown = key }).build(),
+        contentDescription = null,
+        modifier = Modifier.fillMaxSize(),
+        alpha = alpha,
+        contentScale = if (s.crop) androidx.compose.ui.layout.ContentScale.Crop else androidx.compose.ui.layout.ContentScale.Fit,
+    )
+}
+
+@UnstableApi
+@Composable
+private fun StillTile(cam: Camera, s: Settings, grid: Int) {
+    val health by NvrViewApp.instance.streams.health.collectAsState()
+    val offline = health[cam.id]?.online == false
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Still(cam, s, alpha = if (offline) 0.35f else 1f)
+        if (offline) TileState("Offline", Palette.bad, grid)
+        NameLabel(cam, s, grid)
+    }
+}
+
+@Composable
+private fun TileState(text: String, color: Color, grid: Int) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            io.github.codemastervy.nvrview.ui.StatusDot(color, if (grid >= 8) 6.dp else 8.dp)
+            if (grid < 12) Text(text, fontSize = if (grid >= 6) 10.sp else 13.sp, color = Palette.text, modifier = Modifier.padding(start = 6.dp))
+        }
+    }
+}
+
+/** Camera name on a soft gradient along the bottom edge. Hidden on 12×12 and up (the header shows the focused name). */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.NameLabel(cam: Camera, s: Settings, grid: Int) {
+    if (!s.showNames || grid >= 12) return
+    val small = grid >= 6
+    Box(
+        Modifier.align(Alignment.BottomStart).fillMaxWidth()
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000))))
+            .padding(start = if (small) 5.dp else 10.dp, end = 6.dp, top = if (small) 8.dp else 18.dp, bottom = if (small) 3.dp else 7.dp)
+    ) {
+        Text(cam.name, fontSize = when { grid >= 8 -> 9.sp; small -> 11.sp; grid >= 3 -> 13.sp; else -> 15.sp },
+            fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -217,42 +290,32 @@ fun LiveVideo(
     panX: Float = 0f,
     panY: Float = 0f,
     statsOverride: Boolean? = null,
+    grid: Int = 1,
+    /** Big-grid mode: keep showing the still picture while connecting, without status text. */
+    quiet: Boolean = false,
+    showName: Boolean = true,
 ) {
     val app = NvrViewApp.instance
     val st by entry.status.collectAsState()
     val health by app.streams.health.collectAsState()
     val live = st.state == io.github.codemastervy.nvrview.player.LiveState.LIVE
+    val offline = st.state == io.github.codemastervy.nvrview.player.LiveState.OFFLINE
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (!live) {
-            val thumb = app.streams.thumbFile(cam.id)
-            if (thumb.exists()) coil3.compose.AsyncImage(
-                model = coil3.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(thumb)
-                    .memoryCacheKey(cam.id + thumb.lastModified()).build(),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                alpha = 0.45f,
-                contentScale = if (s.crop) androidx.compose.ui.layout.ContentScale.Crop else androidx.compose.ui.layout.ContentScale.Fit,
-            )
-        }
+        if (!live) Still(cam, s, alpha = if (quiet && !offline) 1f else 0.35f)
         io.github.codemastervy.nvrview.ui.VideoSurface(entry, s.crop, Modifier.fillMaxSize(), zoom, panX, panY)
-        if (!live) StatusOverlay(cam, st, health[cam.id], compact)
-        if (s.showNames) {
-            Text(cam.name, fontSize = if (compact) 14.sp else 18.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color(0x99000000), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+        when {
+            live -> Unit
+            grid >= 6 || (quiet && !offline) -> if (offline) TileState("Offline", Palette.bad, grid)
+                else if (!quiet) TileState("Connecting", Palette.warn, grid)
+            else -> StatusOverlay(cam, st, health[cam.id], compact)
         }
-        val dotColor = when (st.state) {
-            io.github.codemastervy.nvrview.player.LiveState.LIVE -> Palette.ok
-            io.github.codemastervy.nvrview.player.LiveState.CONNECTING, io.github.codemastervy.nvrview.player.LiveState.RECONNECTING -> Palette.warn
-            io.github.codemastervy.nvrview.player.LiveState.LIMITED -> Palette.textDim
-            else -> Palette.bad
-        }
-        Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) { io.github.codemastervy.nvrview.ui.StatusDot(dotColor) }
+        if (showName) NameLabel(cam, s, if (compact) grid.coerceAtLeast(3) else grid)
         if ((statsOverride ?: s.showStats) && live) {
             Text(
                 "${st.width}×${st.height} · ${st.codec ?: "?"} · ${"%.0f".format(st.fps)} fps · " +
                     (if (st.bitrateKbps > 0) "${st.bitrateKbps} kbps" else "bitrate n/a") + " · ${st.transport}",
                 fontSize = 12.sp, color = Color.White,
-                modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(Color(0x99000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(Color(0x99000000), RoundedCornerShape(3.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
     }
@@ -262,7 +325,7 @@ fun LiveVideo(
 private fun StatusOverlay(cam: Camera, st: io.github.codemastervy.nvrview.player.StreamStatus, h: io.github.codemastervy.nvrview.player.CameraHealth?, compact: Boolean) {
     val probeOffline = h?.online == false && st.message == null
     val (title, color) = when (st.state) {
-        io.github.codemastervy.nvrview.player.LiveState.CONNECTING -> if (probeOffline) "Trying to reach ${cam.name}…" to Palette.warn else "Connecting…" to Palette.text
+        io.github.codemastervy.nvrview.player.LiveState.CONNECTING -> if (probeOffline) "Trying to reach ${cam.name}…" to Palette.warn else "Connecting…" to Palette.warn
         io.github.codemastervy.nvrview.player.LiveState.RECONNECTING -> "Reconnecting to ${cam.name}…" to Palette.warn
         io.github.codemastervy.nvrview.player.LiveState.OFFLINE -> "${cam.name} is offline" to Palette.bad
         io.github.codemastervy.nvrview.player.LiveState.LIMITED -> "Paused" to Palette.textDim
@@ -270,7 +333,10 @@ private fun StatusOverlay(cam: Camera, st: io.github.codemastervy.nvrview.player
         else -> "" to Palette.text
     }
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, fontSize = if (compact) 15.sp else 22.sp, color = color, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            io.github.codemastervy.nvrview.ui.StatusDot(color, if (compact) 7.dp else 9.dp)
+            Text(title, fontSize = if (compact) 13.sp else 18.sp, color = Palette.text, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp))
+        }
         val detail = buildString {
             (st.message ?: h?.lastError?.takeIf { probeOffline })?.let { append(it) }
             val seen = h?.lastSeen ?: 0
@@ -279,7 +345,7 @@ private fun StatusOverlay(cam: Camera, st: io.github.codemastervy.nvrview.player
             }
         }
         if (detail.isNotEmpty() && !(compact && st.state == io.github.codemastervy.nvrview.player.LiveState.CONNECTING && !probeOffline)) {
-            Text(detail, fontSize = if (compact) 12.sp else 16.sp, color = Palette.textDim, maxLines = if (compact) 3 else 5, overflow = TextOverflow.Ellipsis,
+            Text(detail, fontSize = if (compact) 11.sp else 14.sp, color = Palette.textDim, maxLines = if (compact) 2 else 4, overflow = TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
         }
     }
@@ -297,29 +363,23 @@ fun timeOf(t: Long): String {
 fun Clock(modifier: Modifier = Modifier, size: Int = 24) {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000L - now % 1000L) } }
-    Text(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(now)),
-        fontSize = size.sp, color = Palette.text, fontWeight = FontWeight.SemiBold, modifier = modifier)
+    Text(java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)),
+        fontSize = size.sp, color = Palette.text, fontWeight = FontWeight.Medium, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"), modifier = modifier)
 }
 
-/** Big, readable line the viewer can read out over the phone. */
+/** Slim bar that only appears when a camera is offline; plain enough to read out over the phone. */
 @UnstableApi
 @Composable
 fun StatusBanner(cfg: io.github.codemastervy.nvrview.model.AppConfig) {
     val health by NvrViewApp.instance.streams.health.collectAsState()
     val cams = cfg.visibleCameras()
-    if (cams.isEmpty()) return
     val offline = cams.filter { health[it.id]?.online == false }.sortedBy { health[it.id]?.since ?: 0 }
-    val known = cams.count { health[it.id]?.online != null }
-    val (text, color) = when {
-        offline.isNotEmpty() -> {
-            val first = offline.first()
-            "${first.name} offline since ${timeOf(health[first.id]!!.since)}" + (if (offline.size > 1) "  (+${offline.size - 1} more)" else "") to Palette.bad
-        }
-        known == 0 -> "Checking cameras…" to Palette.surfaceHi
-        known < cams.size -> "All checked cameras online ($known of ${cams.size} checked)" to Palette.accentDark
-        else -> "All cameras online" to Palette.accentDark
-    }
-    Row(Modifier.fillMaxWidth().background(color).padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text((if (offline.isNotEmpty()) "⚠  " else "●  ") + text, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+    if (offline.isEmpty()) return
+    val first = offline.first()
+    val text = if (offline.size == 1) "${first.name} is offline since ${timeOf(health[first.id]!!.since)}"
+        else "${offline.size} cameras offline  ·  ${first.name} since ${timeOf(health[first.id]!!.since)}"
+    Row(Modifier.fillMaxWidth().background(Color(0xFF2A1215)).padding(horizontal = 20.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        io.github.codemastervy.nvrview.ui.StatusDot(Palette.bad, 8.dp)
+        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.text, modifier = Modifier.padding(start = 10.dp))
     }
 }

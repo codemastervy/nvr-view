@@ -58,7 +58,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 
-private val Shape = RoundedCornerShape(12.dp)
+private val Shape = RoundedCornerShape(6.dp)
 
 @Composable
 fun FocusSurface(
@@ -68,6 +68,8 @@ fun FocusSurface(
     container: Color = Palette.surface,
     focusedContainer: Color = Palette.surfaceHi,
     focusedContent: Color = Palette.text,
+    shape: androidx.compose.ui.graphics.Shape = Shape,
+    focusBorder: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val click by androidx.compose.runtime.rememberUpdatedState(onClick)
@@ -79,7 +81,7 @@ fun FocusSurface(
         modifier = modifier.pointerInput(Unit) {
             detectTapGestures(onTap = { click() }, onLongPress = { longClick?.invoke() })
         },
-        shape = ClickableSurfaceDefaults.shape(Shape),
+        shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container,
             contentColor = Palette.text,
@@ -88,9 +90,9 @@ fun FocusSurface(
             pressedContainerColor = focusedContainer,
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(3.dp, Palette.focus), shape = Shape),
+            focusedBorder = if (focusBorder) Border(BorderStroke(2.dp, Palette.focus), shape = shape) else Border.None,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
     ) { content() }
 }
 
@@ -105,15 +107,17 @@ fun TvButton(
     FocusSurface(
         onClick = { if (enabled) onClick() },
         modifier = modifier,
-        container = if (primary) Palette.accentDark else Palette.surfaceHi,
-        focusedContainer = if (primary) Palette.accent else Color(0xFF2C3B4F),
-        focusedContent = if (primary) Color.Black else Palette.text,
+        // Focused buttons turn white with dark text: the usual Android TV convention.
+        container = if (primary) Palette.accent else Palette.surfaceHi,
+        focusedContainer = Palette.focus,
+        focusedContent = Color.Black,
+        focusBorder = false,
     ) {
         Text(
             text,
-            modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
             color = if (!enabled) Palette.textDim else androidx.compose.ui.graphics.Color.Unspecified,
         )
     }
@@ -310,3 +314,59 @@ fun InfoText(text: String, color: Color = Palette.textDim, size: Int = 16) {
 
 @Composable
 fun HSpace(w: Dp) = Spacer(Modifier.width(w))
+
+/** Compact toolbar button: small glyph + label. White when focused. */
+@Composable
+fun ToolButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable (Color) -> Unit,
+) {
+    var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val fg = if (focused) Color.Black else Palette.text
+    FocusSurface(
+        onClick = onClick,
+        modifier = modifier.onFocusChanged { focused = it.isFocused || it.hasFocus },
+        container = Palette.surface,
+        focusedContainer = Palette.focus,
+        focusedContent = Color.Black,
+        focusBorder = false,
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(18.dp)) { icon(fg) }
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = fg, modifier = Modifier.padding(start = 10.dp))
+        }
+    }
+}
+
+/** n×n grid glyph (capped at 4 cells per side so it stays legible). */
+@Composable
+fun GridGlyph(n: Int, color: Color) {
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+        val cells = n.coerceIn(1, 4)
+        val gap = size.width * 0.12f
+        val cell = (size.width - gap * (cells - 1)) / cells
+        for (r in 0 until cells) for (c in 0 until cells) {
+            drawRect(color, topLeft = androidx.compose.ui.geometry.Offset(c * (cell + gap), r * (cell + gap)),
+                size = androidx.compose.ui.geometry.Size(cell, cell))
+        }
+    }
+}
+
+/** Three-slider settings glyph. */
+@Composable
+fun SlidersGlyph(color: Color) {
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+        val stroke = size.width * 0.1f
+        val knobs = listOf(0.7f, 0.3f, 0.55f)
+        for (i in 0..2) {
+            val y = size.height * (0.2f + i * 0.3f)
+            drawLine(color, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), stroke)
+            drawCircle(color, radius = size.width * 0.13f, center = androidx.compose.ui.geometry.Offset(size.width * knobs[i], y))
+        }
+    }
+}
+
+/** "1 camera", "3 cameras". */
+fun count(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"

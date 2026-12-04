@@ -25,13 +25,13 @@ object LayoutOps {
     fun resolve(cfg: AppConfig, key: String): LayoutSource =
         sources(cfg).firstOrNull { it.key == key } ?: sources(cfg).first()
 
+    /** Grid sizes offered everywhere (n×n). Above the TV's decoder limit the grid shows still pictures that refresh in turn. */
+    val gridSizes = listOf(1, 2, 3, 4, 6, 8, 12, 16)
+    const val MAX_GRID = 16
+
     fun gridLabel(n: Int) = if (n == 1) "Single" else "${n}×$n"
 
-    /** Smallest grid that fits [count] cameras, capped at [max]. */
-    fun autoGrid(count: Int, max: Int = 4): Int = when {
-        count <= 1 -> 1
-        count <= 4 -> 2
-        count <= 9 -> 3
-        else -> 4
-    }.coerceAtMost(max)
+    /** Smallest offered grid that fits [count] cameras, capped at [max]. */
+    fun autoGrid(count: Int, max: Int = MAX_GRID): Int =
+        (gridSizes.firstOrNull { it * it >= count } ?: MAX_GRID).coerceAtMost(max)
 }

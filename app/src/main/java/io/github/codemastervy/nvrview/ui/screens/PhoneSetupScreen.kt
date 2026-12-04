@@ -1,5 +1,6 @@
 package io.github.codemastervy.nvrview.ui.screens
 
+import io.github.codemastervy.nvrview.ui.count
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -90,7 +91,7 @@ fun PhoneSetupScreen(onDone: () -> Unit) {
                 fontSize = 18.sp, color = Palette.textDim, modifier = Modifier.padding(vertical = 12.dp))
             if (url != null) Text("Or type: ${url.substringBefore("?")}  (the QR code includes a one-time key)", fontSize = 15.sp, color = Palette.textDim)
             Text(event ?: "Waiting for your phone…", fontSize = 20.sp, color = Palette.accent, modifier = Modifier.padding(vertical = 16.dp))
-            Text("${cfg.nvrs.size} recorder(s), ${cfg.cameras.size} camera(s) set up. The page stops working when you leave this screen.",
+            Text("${count(cfg.nvrs.size, "recorder")}, ${count(cfg.cameras.size, "camera")} set up. The page stops working when you leave this screen.",
                 fontSize = 16.sp, color = Palette.textDim)
             TvButton("Done", onDone, primary = true, modifier = Modifier.padding(top = 20.dp).focusRequester(f))
         }

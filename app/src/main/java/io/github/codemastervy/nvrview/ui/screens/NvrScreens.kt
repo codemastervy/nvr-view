@@ -1,5 +1,6 @@
 package io.github.codemastervy.nvrview.ui.screens
 
+import io.github.codemastervy.nvrview.ui.count
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -52,7 +53,7 @@ fun NvrListScreen(nav: Nav) {
             item(key = n.id) {
                 val cams = cfg.cameras.filter { it.nvrId == n.id }
                 val online = cams.count { health[it.id]?.online == true }
-                RowItem(n.name, "${n.brand.label} · ${n.host.ifBlank { "no address" }} · ${n.channels} channel(s)",
+                RowItem(n.name, "${n.brand.label} · ${n.host.ifBlank { "no address" }} · ${count(n.channels, "channel")}",
                     value = if (cams.isEmpty()) null else "$online/${cams.size} seen online") { nav.go(Route.NvrEdit(n.id)) }
             }
         }

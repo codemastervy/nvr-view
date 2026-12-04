@@ -1,5 +1,6 @@
 package io.github.codemastervy.nvrview.ui.screens
 
+import io.github.codemastervy.nvrview.ui.count
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,21 +39,37 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(nav: Nav) {
     val app = NvrViewApp.instance
     val cfg by app.config.config.collectAsState()
-    SettingsPage("Settings", "${cfg.nvrs.size} recorder(s) · ${cfg.cameras.size} camera(s) · version ${BuildConfig.VERSION_NAME}") {
-        section("Cameras")
-        item { RowItem("Recorders (NVRs)", "Add, edit, test or remove recorders") { nav.go(Route.NvrList) } }
-        item { RowItem("Set up from my phone", "Show a QR code, then add or edit everything on your phone") { nav.go(Route.PhoneSetup) } }
-        item { RowItem("Cameras", "Rename, hide, reorder, rooms, favourites, quality") { nav.go(Route.Cameras) } }
-        item { RowItem("Rooms (groups)", "${cfg.groups.size} room(s)") { nav.go(Route.Groups) } }
-        item { RowItem("Saved layouts", "${cfg.layouts.size} saved · home layout: ${LayoutOps.resolve(cfg, cfg.settings.homeLayout).name}") { nav.go(Route.Layouts) } }
-        section("Viewing")
-        item { RowItem("Display and tour", "Grid, tour, overlays, decoder limit, fit or fill") { nav.go(Route.Display) } }
-        section("Help and maintenance")
-        item { RowItem("Support", "Status of everything, send logs to your helper") { nav.go(Route.Support) } }
-        item { RowItem("Diagnostics", "Exact addresses tried, errors, codecs (for setup)") { nav.go(Route.Diagnostics(null)) } }
+    SettingsPage("Settings", "${count(cfg.nvrs.size, "recorder")} · ${count(cfg.cameras.size, "camera")} · version ${BuildConfig.VERSION_NAME}") {
+        item { RowItem("Set up from my phone", "Easiest: scan a QR code and change everything on your phone") { nav.go(Route.PhoneSetup) } }
+        item { RowItem("Recorders", "Add, test or remove a camera recorder") { nav.go(Route.NvrList) } }
+        item { RowItem("Cameras and rooms", "Names, order, rooms, saved views") { nav.go(Route.CameraMenu) } }
+        item { RowItem("Picture and tour", "Grid size, tour, what's shown on the picture") { nav.go(Route.Display) } }
+        item { RowItem("Help", "Status, updates, backups, logs for your helper") { nav.go(Route.Help) } }
+    }
+}
+
+@UnstableApi
+@Composable
+fun CameraMenuScreen(nav: Nav) {
+    val cfg by NvrViewApp.instance.config.config.collectAsState()
+    SettingsPage("Cameras and rooms") {
+        item { RowItem("Cameras", "${count(cfg.cameras.size, "camera")}: rename, hide, reorder, favourites, quality") { nav.go(Route.Cameras) } }
+        item { RowItem("Rooms", "${count(cfg.groups.size, "room")}") { nav.go(Route.Groups) } }
+        item { RowItem("Saved views", "${cfg.layouts.size} saved · opens on: ${LayoutOps.resolve(cfg, cfg.settings.homeLayout).name}") { nav.go(Route.Layouts) } }
+    }
+}
+
+@UnstableApi
+@Composable
+fun HelpScreen(nav: Nav) {
+    val app = NvrViewApp.instance
+    SettingsPage("Help") {
+        item { RowItem("Status and support", "Is everything working? Send logs to your helper") { nav.go(Route.Support) } }
         item { RowItem("Updates", app.runtime.lastUpdateResult) { nav.go(Route.Updates) } }
-        item { RowItem("Backups", "Automatic snapshots of the setup, restore") { nav.go(Route.Backups) } }
-        item { RowItem("Remote management", "Remote setup file, heartbeat, admin options") { nav.go(Route.Admin) } }
+        item { RowItem("Backups", "Undo changes: restore an earlier setup") { nav.go(Route.Backups) } }
+        section("For your helper")
+        item { RowItem("Diagnostics", "Exact addresses tried, errors, codecs") { nav.go(Route.Diagnostics(null)) } }
+        item { RowItem("Remote management", "Remote setup file, heartbeat, tokens") { nav.go(Route.Admin) } }
         item { RowItem("Run the welcome guide again", null) { nav.go(Route.Onboarding) } }
     }
 }
@@ -65,13 +82,13 @@ fun DisplayScreen() {
     val s = cfg.settings
     val scope = rememberCoroutineScope()
     fun set(f: (Settings) -> Settings) = scope.launch { app.config.update { it.copy(settings = f(it.settings)) } }
-    SettingsPage("Display and tour") {
+    SettingsPage("Picture and tour") {
         section("Home screen")
         item {
             val sources = LayoutOps.sources(cfg)
             ChoiceItem("Home layout (shown when the app opens)", null, sources, LayoutOps.resolve(cfg, s.homeLayout), { it.name }) { src -> set { it.copy(homeLayout = src.key) } }
         }
-        item { ChoiceItem("Default grid", "Number keys 1-4 on the remote also switch", listOf(1, 2, 3, 4), s.homeGrid, { LayoutOps.gridLabel(it) }) { g -> set { it.copy(homeGrid = g) } } }
+        item { ChoiceItem("Default grid", "Bigger than the TV can play live? Still pictures refresh in turn.", LayoutOps.gridSizes, s.homeGrid, { LayoutOps.gridLabel(it) }) { g -> set { it.copy(homeGrid = g) } } }
         item { ToggleItem("Fill the tile (crop)", "Off = show the whole picture with black bars", s.crop) { v -> set { it.copy(crop = v) } } }
         section("Tour mode")
         item { ToggleItem("Start with tour on", "Pages through cameras automatically. Play/Pause on the remote toggles it.", s.tourEnabled) { v -> set { it.copy(tourEnabled = v) } } }
@@ -163,7 +180,7 @@ fun GroupsScreen() {
         item { RowItem("+ Add a room", "For example Front, Yard, Garage") { adding = true } }
         cfg.groups.sortedBy { it.order }.forEach { g ->
             item(key = g.id) {
-                RowItem(g.name, "${cfg.cameras.count { it.groupId == g.id }} camera(s) · long-press to delete", onLongClick = { deleting = g }) { editing = g }
+                RowItem(g.name, "${count(cfg.cameras.count { it.groupId == g.id }, "camera")} · long-press to delete", onLongClick = { deleting = g }) { editing = g }
             }
         }
     }
@@ -202,7 +219,7 @@ fun LayoutsScreen(nav: Nav) {
         cfg.layouts.forEach { l ->
             item(key = l.id) {
                 val home = cfg.settings.homeLayout == l.id
-                RowItem(l.name + if (home) "  (home)" else "", "${LayoutOps.gridLabel(l.grid)} · ${if (l.cameraIds.isEmpty()) "all cameras" else "${l.cameraIds.size} camera(s)"} · long-press to delete",
+                RowItem(l.name + if (home) "  (home)" else "", "${LayoutOps.gridLabel(l.grid)} · ${if (l.cameraIds.isEmpty()) "all cameras" else "${count(l.cameraIds.size, "camera")}"} · long-press to delete",
                     onLongClick = { deleting = l.id }) { nav.go(Route.LayoutEdit(l.id)) }
             }
         }
@@ -228,7 +245,7 @@ fun LayoutEditScreen(nav: Nav, id: String?) {
     }
     SettingsPage(layout.name, "Changes are saved as you go. Ticked cameras are shown in the order you ticked them.") {
         item { TextItem("Name", layout.name) { persist(layout.copy(name = it.trim().ifEmpty { layout.name })) } }
-        item { ChoiceItem("Grid", null, listOf(1, 2, 3, 4), layout.grid, { LayoutOps.gridLabel(it) }) { persist(layout.copy(grid = it)) } }
+        item { ChoiceItem("Grid", null, LayoutOps.gridSizes, layout.grid, { LayoutOps.gridLabel(it) }) { persist(layout.copy(grid = it)) } }
         item {
             ToggleItem("Use as home layout", "Shown when the app opens", cfg.settings.homeLayout == layout.id) { on ->
                 persist(layout)

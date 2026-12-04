@@ -23,6 +23,8 @@ import io.github.codemastervy.nvrview.ui.NvrTheme
 import io.github.codemastervy.nvrview.ui.Palette
 import io.github.codemastervy.nvrview.ui.Route
 import io.github.codemastervy.nvrview.ui.screens.AdminScreen
+import io.github.codemastervy.nvrview.ui.screens.CameraMenuScreen
+import io.github.codemastervy.nvrview.ui.screens.HelpScreen
 import io.github.codemastervy.nvrview.ui.screens.BackupsScreen
 import io.github.codemastervy.nvrview.ui.screens.CameraEditScreen
 import io.github.codemastervy.nvrview.ui.screens.CamerasScreen
@@ -120,6 +122,8 @@ class MainActivity : ComponentActivity() {
                 Route.Home -> HomeScreen(nav, session)
                 is Route.Fullscreen -> FullscreenScreen(nav, r.cameraId, r.ids, session)
                 Route.Settings -> SettingsScreen(nav)
+                Route.CameraMenu -> CameraMenuScreen(nav)
+                Route.Help -> HelpScreen(nav)
                 Route.NvrList -> NvrListScreen(nav)
                 is Route.NvrEdit -> NvrEditScreen(nav, r.id)
                 Route.Cameras -> CamerasScreen(nav)

@@ -4,9 +4,14 @@ Live view of your security cameras on an Android TV. It connects straight to the
 
 The launcher label is **Cameras**. It works with Reolink, Provision-ISR, Hikvision/Dahua-style recorders and anything that speaks ONVIF, and with as many recorders as you like. Phones and tablets work too (touch is supported).
 
-- Opens straight to the camera grid (1 / 2×2 / 3×3 / 4×4). The grid plays the sub stream, full screen plays the main stream, and Back returns to the grid.
-- Remote: arrows move between tiles, OK opens a camera full screen, Left/Right or Channel ± switches camera, Up zooms, Menu opens the layout picker, Play/Pause starts the tour, and keys 1–4 pick the grid size.
-- Reconnects on its own with back-off and shows "Reconnecting…". Each tile shows live / connecting / offline with the last time it was seen.
+- Opens straight to the camera grid. The home screen has just two buttons:
+  - **Grid** steps through 1, 2×2, 3×3, 4×4, 6×6, 8×8, 12×12 and 16×16, and the TV remembers the choice.
+  - **Settings**.
+- Click a camera to open it full screen. In full screen, Left/Right switch cameras and Back returns to the grid. OK shows a small bar with Zoom +, Zoom −, Sound and Snapshot (when zoomed in, the arrows move the picture).
+- Grids play each camera's sub stream; full screen plays the main stream.
+- **Big grids:** a TV can only decode a limited number of live streams at once (Settings → Picture and tour → *Most cameras playing at once*, default 9). When a page has more cameras than that, tiles show each camera's latest still picture. The live slots then work through the page a few cameras at a time, refreshing each still. The camera you've selected is always live. With the default limit, a full 8×8 page refreshes every camera about every 40 seconds.
+- Other remote keys: Channel ± changes page, Play/Pause starts the tour, Menu opens Settings.
+- Reconnects on its own with back-off. A tile that drops shows "Reconnecting…" or "Offline" with the last time it was seen.
 - **Set up from my phone**: Settings shows a QR code. Scan it with a phone on the same Wi-Fi and a setup page opens on the phone, where you can add recorders, type passwords, rename and arrange cameras, take backups and read the logs.
 - Updates itself from GitHub Releases. Remote `config.json`. Automatic config snapshots with one-click restore. Support and diagnostics screens.
 
@@ -112,7 +117,7 @@ The easiest way is **Settings → Set up from my phone**. Scan the QR code, then
 | Username / password | A recorder user. It's better to make a separate **view-only** user for the TV than to use admin. |
 | Channels | How many camera inputs. One camera per channel is created automatically. |
 
-Each camera row has a **Test** button. It connects, shows a picture, and if it fails it shows the exact error in plain English (wrong password, not found, unreachable, codec not supported…). Settings → Diagnostics shows the exact URL tried (password masked), codec, resolution and transport.
+Each camera row has a **Test** button. It connects, shows a picture, and if it fails it shows the exact error in plain English (wrong password, not found, unreachable, codec not supported…). Settings → Help → Diagnostics shows the exact URL tried (password masked), codec, resolution and transport.
 
 **ONVIF discovery** (the *Find cameras (ONVIF)* button) logs in over ONVIF (WS-Security digest, with HTTP digest as fallback). It lists the recorder's video sources and fills in each camera's main and sub stream address. When the preset URLs don't work, use this.
 
@@ -176,7 +181,7 @@ The app can pull layout, cameras and settings from a JSON file, so you can rearr
 
 - **Passwords are never in this file.** They stay encrypted on the TV (Android Keystore). Recorders are matched by `id`, or by host + username, so the password stays attached when names change.
 - Only the sections present in the file are touched. A file with only `"settings": {"tourEnabled": true}` changes just that setting.
-- **This repo is public**, so don't put your home layout in it. Use a **secret Gist** and paste its *raw* URL into Settings → Remote management → *Remote setup file URL* (or set it on the phone page's Settings tab). The default URL is `https://raw.githubusercontent.com/{owner}/{repo}/main/config.json`.
+- **This repo is public**, so don't put your home layout in it. Use a **secret Gist** and paste its *raw* URL into Settings → Help → Remote management → *Remote setup file URL* (or set it on the phone page's Settings tab). The default URL is `https://raw.githubusercontent.com/{owner}/{repo}/main/config.json`.
 
 See [`config.example.json`](config.example.json) for the full format. The main keys:
 
@@ -196,7 +201,7 @@ The easiest way to get a starting file is the phone page: **Settings tab → Exp
 
 ## Releasing an update
 
-The app checks `https://api.github.com/repos/{owner}/{repo}/releases/latest` on launch, once a day, and from Settings → Updates → *Check now*. It needs a release asset named **`nvrview-release.apk`**. Auto-update is on by default: the app downloads the APK and checks that it's the same package, signed with the same key and has a higher `versionCode`. Then it shows "Update ready → Install". It handles no network, GitHub rate limits and releases with no APK, and shows the reason on the Updates screen.
+The app checks `https://api.github.com/repos/{owner}/{repo}/releases/latest` on launch, once a day, and from Settings → Help → Updates → *Check now*. It needs a release asset named **`nvrview-release.apk`**. Auto-update is on by default: the app downloads the APK and checks that it's the same package, signed with the same key and has a higher `versionCode`. Then it shows "Update ready → Install". It handles no network, GitHub rate limits and releases with no APK, and shows the reason on the Updates screen.
 
 The GitHub Actions workflow (`.github/workflows/release.yml`) does the build:
 
@@ -214,15 +219,15 @@ The GitHub Actions workflow (`.github/workflows/release.yml`) does the build:
    - Run `git tag v0.2.0 && git push origin main v0.2.0`. The tag must equal `v` + versionName, or the workflow stops.
    - The workflow runs the tests, builds and signs, verifies the signature, and creates the release with `nvrview-release.apk` attached. A tag containing `-` (e.g. `v0.2.0-beta.1`) becomes a pre-release, which TVs only pick up with *Include pre-releases* on.
 
-**Private repo?** The API then needs a token. Create a fine-grained token with *Contents: read* on this repo only and enter it at Settings → Remote management → *GitHub token* on the TV (or on the phone page). It's stored encrypted and never exported.
+**Private repo?** The API then needs a token. Create a fine-grained token with *Contents: read* on this repo only and enter it at Settings → Help → Remote management → *GitHub token* on the TV (or on the phone page). It's stored encrypted and never exported.
 
-Settings → Updates also has the repository owner / name, for pointing at a fork.
+Settings → Help → Updates also has the repository owner / name, for pointing at a fork.
 
 ## Remote support
 
 Everything is in plain sight under Settings. There's no PIN and nothing hidden.
 
-- **Status banner** at the bottom of the home screen: green "All cameras online", or red "Front door offline since 14:02 (+2 more)".
+- **Status bar:** a slim red line at the bottom of the home screen, shown only when something is wrong, e.g. "3 cameras offline · Front door since 14:02". It's easy to read out over the phone.
 - **Support screen:** app version, each recorder's reachability, last update check, last error per camera, the TV's IP, and a recent-errors list that survives restarts.
 - **Send logs:** uploads the logs plus the config with passwords masked. It goes to a *secret* Gist if a GitHub token with `gist` scope is set, otherwise to a webhook URL if one is set, otherwise to an email app if the TV has one. The phone page's **Logs** tab can always copy them without any setup.
 - **Heartbeat** (optional, off by default): posts a short status (version, cameras online, last error) to a Gist or webhook at an interval you set (minimum 15 minutes).
@@ -233,7 +238,7 @@ Everything is in plain sight under Settings. There's no PIN and nothing hidden.
   - Off-screen cameras are probed every minute.
   - Wake-on-LAN can be sent to a recorder that stops answering.
   - After a crash the app reopens itself (at most 3 times in 10 minutes, and only if it was on screen).
-- **Reset to known-good:** Settings → Support → *Reset to known-good setup* downloads your remote config.json again and restarts the cameras (a backup is taken first). Without a remote file, restore a snapshot under Settings → Backups.
+- **Reset to known-good:** Settings → Help → Status and support → *Reset to known-good setup* downloads your remote config.json again and restarts the cameras (a backup is taken first). Without a remote file, restore a snapshot under Settings → Help → Backups.
 
 ## Backups
 
@@ -244,7 +249,7 @@ Snapshots of the whole setup are taken automatically and silently:
 - before a remote config change
 - before a restore
 
-The last 10 automatic snapshots are kept; manual ones are kept separately. Under **Settings → Backups** you can restore any of them (the current setup is saved first, so a restore can be undone), save one now, and export or import a JSON file. Passwords in snapshots stay encrypted with the TV's own key. Exported files contain no passwords, so after importing on another TV you re-type them once.
+The last 10 automatic snapshots are kept; manual ones are kept separately. Under **Settings → Help → Backups** you can restore any of them (the current setup is saved first, so a restore can be undone), save one now, and export or import a JSON file. Passwords in snapshots stay encrypted with the TV's own key. Exported files contain no passwords, so after importing on another TV you re-type them once.
 
 ## Development and testing
 

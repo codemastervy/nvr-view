@@ -9,7 +9,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -70,7 +70,7 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
     var panX by remember(cam.id) { mutableFloatStateOf(0f) }
     var panY by remember(cam.id) { mutableFloatStateOf(0f) }
     var controls by remember { mutableStateOf(false) }
-    var stats by remember { mutableStateOf(s.showStats) }
+    val stats = s.showStats
     var toast by remember { mutableStateOf<String?>(null) }
     val tour = session.tour ?: s.tourEnabled
     val rootFocus = remember { FocusRequester() }
@@ -85,19 +85,23 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
     }
     LaunchedEffect(toast) { if (toast != null) { delay(3500); toast = null } }
 
-    BackHandler(enabled = controls || zoom > 1f) {
-        if (controls) controls = false else resetZoom()
-    }
+    // Back closes the small control bar if it's open; otherwise it always goes straight back to the grid.
+    BackHandler(enabled = controls) { controls = false }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { ev ->
+                // Handle Back here, before the focus system can swallow it: one press closes the bar.
+                if (ev.key == Key.Back && controls) {
+                    if (ev.type == KeyEventType.KeyUp) controls = false
+                    return@onPreviewKeyEvent true
+                }
                 if (ev.type != KeyEventType.KeyDown || controls) return@onPreviewKeyEvent false
                 val zoomed = zoom > 1f
                 when (ev.key) {
                     Key.DirectionLeft -> { if (zoomed) panX = (panX - 0.2f).coerceIn(-1f, 1f) else step(-1); true }
                     Key.DirectionRight -> { if (zoomed) panX = (panX + 0.2f).coerceIn(-1f, 1f) else step(1); true }
-                    Key.DirectionUp -> { if (zoomed) panY = (panY - 0.2f).coerceIn(-1f, 1f) else zoom = 1.5f; true }
+                    Key.DirectionUp -> { if (zoomed) panY = (panY - 0.2f).coerceIn(-1f, 1f); zoomed }
                     Key.DirectionDown -> { if (zoomed) panY = (panY + 0.2f).coerceIn(-1f, 1f) else controls = true; true }
                     Key.ChannelUp, Key.PageDown, Key.MediaNext -> { step(1); true }
                     Key.ChannelDown, Key.PageUp, Key.MediaPrevious -> { step(-1); true }
@@ -120,17 +124,23 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
         key(cam.id) {
             val entry = rememberStream(cam.id, app.streams.effectiveKind(cam, StreamKind.MAIN))
             LaunchedEffect(entry, cam.audio) { app.streams.setAudio(entry, cam.audio) }
-            LiveVideo(cam, entry, s, compact = false, zoom = zoom, panX = panX, panY = panY, statsOverride = stats)
+            LiveVideo(cam, entry, s, compact = false, zoom = zoom, panX = panX, panY = panY, statsOverride = stats, showName = !controls)
 
             if (controls) {
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(20.dp)) {
-                    Text("${cam.name}  ·  ${index + 1} of ${list.size}", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("Left/Right: other cameras · Up: zoom · when zoomed the arrows move the picture · Back: grid",
-                        fontSize = 15.sp, color = Palette.textDim, modifier = Modifier.padding(bottom = 12.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
+                        .padding(start = 28.dp, end = 28.dp, top = 40.dp, bottom = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(cam.name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text("${index + 1} of ${list.size}  ·  Left/Right for other cameras", fontSize = 13.sp, color = Palette.textDim)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TvButton("Zoom +", { zoom = (zoom + 0.5f).coerceAtMost(4f) }, modifier = Modifier.focusRequester(controlsFocus))
                         TvButton("Zoom −", { zoom = (zoom - 0.5f).coerceAtLeast(1f); if (zoom == 1f) resetZoom() })
-                        TvButton(if (cam.audio) "Sound: on" else "Sound: off", {
+                        TvButton(if (cam.audio) "Sound on" else "Sound off", {
                             scope.launch { app.config.update { NvrOps.updateCamera(it, cam.copy(audio = !cam.audio)) } }
                         })
                         TvButton("Snapshot", {
@@ -139,34 +149,24 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
                                 toast = withContext(Dispatchers.IO) { FrameSaver.save(ctx, bmp, cam.name) }
                             }
                         })
-                        TvButton("Share", {
-                            FrameSaver.shareIntent(ctx)?.let { runCatching { ctx.startActivity(it) }.onFailure { toast = "No app on this TV can share pictures." } }
-                                ?: run { toast = "Take a snapshot first." }
-                        })
-                        TvButton(if (s.crop) "Fill screen: on" else "Fill screen: off", {
-                            scope.launch { app.config.update { it.copy(settings = it.settings.copy(crop = !it.settings.crop)) } }
-                        })
-                        TvButton(if (stats) "Info: on" else "Info: off", { stats = !stats })
-                        TvButton(if (tour) "Tour: on" else "Tour: off", { session.tour = !tour })
-                        TvButton("Close", { controls = false }, primary = true)
                     }
                 }
                 LaunchedEffect(Unit) { runCatching { controlsFocus.requestFocus() } }
             }
         }
         if (s.showClock && !controls) {
-            Column(Modifier.align(Alignment.TopEnd).padding(16.dp).background(Color(0x88000000), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+            Column(Modifier.align(Alignment.TopEnd).padding(20.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
                 horizontalAlignment = Alignment.End) {
-                Clock(size = 26)
-                Text(java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date()), fontSize = 14.sp, color = Palette.textDim)
+                Clock(size = 20)
+                Text(java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date()), fontSize = 12.sp, color = Palette.textDim)
             }
         }
         if (zoom > 1f && !controls) {
-            Text("Zoom ${"%.1f".format(zoom)}× — arrows move, Back to reset", fontSize = 15.sp, color = Color.White,
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp).background(Color(0x88000000), RoundedCornerShape(8.dp)).padding(8.dp))
+            Text("${"%.1f".format(zoom)}×  ·  arrows move the picture", fontSize = 13.sp, color = Color.White,
+                modifier = Modifier.align(Alignment.TopStart).padding(20.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 10.dp, vertical = 5.dp))
         }
         toast?.let {
-            Text(it, fontSize = 18.sp, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color(0xCC000000), RoundedCornerShape(10.dp)).padding(16.dp))
+            Text(it, fontSize = 15.sp, color = Color.White, modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp).background(Color(0xE6000000), RoundedCornerShape(4.dp)).padding(horizontal = 16.dp, vertical = 10.dp))
         }
     }
     LaunchedEffect(controls, cam.id) { if (!controls) runCatching { rootFocus.requestFocus() } }

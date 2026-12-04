@@ -111,6 +111,9 @@ class StreamManager(
     val health: StateFlow<Map<String, CameraHealth>> = _health
     private val passwordCache = HashMap<String, String>()
     private val thumbDir = File(context.cacheDir, "thumbs").apply { mkdirs() }
+    private val _thumbs = MutableStateFlow<Map<String, Long>>(emptyMap())
+    /** Camera id -> time its still picture was last saved (screens redraw stills when this changes). */
+    val thumbs: StateFlow<Map<String, Long>> = _thumbs
 
     val activeCount: Int get() = entries.values.count { it.player != null || it.starting?.isActive == true }
 
@@ -268,6 +271,11 @@ class StreamManager(
                 e.status.update { it.copy(state = LiveState.LIVE, message = null, attempt = 0) }
                 markOnline(cam.id)
                 AppLog.i("Stream", "${e.key}: first frame after ${now - e.startedAt} ms")
+                // Save a still soon after the picture appears (big grids show these while cycling).
+                scope.launch {
+                    delay(900)
+                    if (e.player != null && e.status.value.state == LiveState.LIVE) { e.lastThumbAt = System.currentTimeMillis(); saveThumb(e) }
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -391,7 +399,10 @@ class StreamManager(
         scope.launch(Dispatchers.IO) {
             runCatching {
                 val scaled = Bitmap.createScaledBitmap(bmp, 480, (480 / (bmp.width.toFloat() / bmp.height)).toInt().coerceAtLeast(1), true)
-                FileOutputStream(thumbFile(e.cameraId)).use { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                val tmp = File(thumbDir, "${e.cameraId}.tmp")
+                FileOutputStream(tmp).use { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                tmp.renameTo(thumbFile(e.cameraId))
+                _thumbs.update { it + (e.cameraId to System.currentTimeMillis()) }
             }
         }
     }
