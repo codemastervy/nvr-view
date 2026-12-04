@@ -122,3 +122,22 @@ class AutoSetupTest {
         org.junit.Assert.assertEquals(io.github.codemastervy.nvrview.model.Brand.REOLINK, a.brandFromUri("rtsp://x/Preview_01_sub"))
     }
 }
+
+class RtspFixStreamTest {
+    @org.junit.Test fun fixesReolinkSdpAndLeavesVideoAlone() {
+        val sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=framerate:25.000\n\ra=control:trackID=1\r\n"
+        val text = "RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Length: ${sdp.length}\r\n\r\n$sdp"
+        val rtp = byteArrayOf('$'.code.toByte(), 0, 0, 6, 1, '\n'.code.toByte(), '\r'.code.toByte(), 2, '\n'.code.toByte(), '\r'.code.toByte())
+        val input = text.toByteArray(Charsets.ISO_8859_1) + rtp + text.toByteArray(Charsets.ISO_8859_1)
+        val out = io.github.codemastervy.nvrview.player.RtspFixStream(java.io.ByteArrayInputStream(input)).readBytes()
+        val fixedText = text.replace("25.000\n\ra=", "25.000\r\na=").toByteArray(Charsets.ISO_8859_1)
+        org.junit.Assert.assertArrayEquals(fixedText + rtp + fixedText, out)
+    }
+
+    @org.junit.Test fun normalLineEndingsUnchanged() {
+        val b = "a\r\nb\r\n\r\nc".toByteArray()
+        val copy = b.copyOf()
+        io.github.codemastervy.nvrview.player.RtspFixStream.fixLineEndings(b)
+        org.junit.Assert.assertArrayEquals(copy, b)
+    }
+}

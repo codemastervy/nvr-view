@@ -467,19 +467,6 @@ suspend fun StreamManager.probeOnIo(url: String) = withContext(Dispatchers.IO) {
 }
 
 /** RTSP sockets with a connect timeout, so a dead recorder can't hang the player for minutes. */
-object TimeoutSocketFactory : javax.net.SocketFactory() {
-    private const val TIMEOUT = 4000
-    override fun createSocket(): java.net.Socket = java.net.Socket()
-    override fun createSocket(host: String, port: Int): java.net.Socket =
-        java.net.Socket().apply { connect(java.net.InetSocketAddress(host, port), TIMEOUT) }
-    override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): java.net.Socket =
-        java.net.Socket().apply { bind(java.net.InetSocketAddress(localHost, localPort)); connect(java.net.InetSocketAddress(host, port), TIMEOUT) }
-    override fun createSocket(host: java.net.InetAddress, port: Int): java.net.Socket =
-        java.net.Socket().apply { connect(java.net.InetSocketAddress(host, port), TIMEOUT) }
-    override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): java.net.Socket =
-        java.net.Socket().apply { bind(java.net.InetSocketAddress(localAddress, localPort)); connect(java.net.InetSocketAddress(address, port), TIMEOUT) }
-}
-
 /** Puts Android's software decoders first (fallback for streams a TV's hardware decoder rejects). */
 @UnstableApi
 object SoftwareFirstSelector : androidx.media3.exoplayer.mediacodec.MediaCodecSelector {

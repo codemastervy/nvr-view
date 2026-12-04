@@ -121,7 +121,10 @@ object AutoSetup {
         // 2. Reolink HTTP API.
         if (80 in openPorts || 443 in openPorts) {
             progress("Checking the login…")
-            when (val r = reolinkInfo(host, openPorts, user, password)) {
+            // One retry on Reolinks: a first login on a new account has been seen to fail once.
+            val info = reolinkInfo(host, openPorts, user, password)
+                ?: if (9000 in openPorts) { kotlinx.coroutines.delay(1500); reolinkInfo(host, openPorts, user, password) } else null
+            when (val r = info) {
                 is Reolink.WrongLogin -> return@coroutineScope Outcome(false, r.message, wrongPassword = true)
                 is Reolink.Info -> {
                     brand = Brand.REOLINK; model = r.model; loginConfirmed = true
@@ -350,7 +353,7 @@ object AutoSetup {
                 val n = lastOnline ?: maxOf(count, chans.keys.maxOrNull() ?: 0)
                 return Reolink.Info(model, n, chans.filterKeys { it <= n })
             } catch (e: Exception) {
-                AppLog.i(TAG, "Reolink info failed: ${e.javaClass.simpleName}")
+                AppLog.i(TAG, "Reolink info failed: ${e.javaClass.simpleName}: ${e.message?.take(160)} at ${e.stackTrace.firstOrNull { it.className.contains("nvrview") }}")
                 return null
             } finally {
                 runCatching { reolinkPost("$base/api.cgi?cmd=Logout&token=$token", """[{"cmd":"Logout","action":0,"param":{}}]""") }
