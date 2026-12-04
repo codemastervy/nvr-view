@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -144,16 +147,31 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
                     // Only the cameras there are, sized to fill the space.
                     val rows: List<Int> = LayoutOps.fitRows(pageCams.size, maxWidth.value, maxHeight.value)
                     val tileGrid = maxOf(rows.size, rows.maxOrNull() ?: 1)   // text sizes follow the busiest row
-                    val gap = if (tileGrid <= 4) 3.dp else 2.dp
-                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    val gap = if (tileGrid <= 4) 4.dp else 2.dp
+                    // Tiles keep the picture's 16:9 shape, so names and the focus outline sit on the video.
+                    // Spare space (e.g. 2 or 6 cameras on a 16:9 screen) gathers around the block, not inside every tile.
+                    // With "Fill the tile (crop)" on, tiles stretch to fill their share of the screen instead.
+                    val aspect = 16f / 9f
+                    val areaW = maxWidth
+                    val cellH = (maxHeight - gap * (rows.size - 1)) / rows.size
+                    Column(
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
+                    ) {
                         var start = 0
                         for (count in rows) {
                             val rowStart = start
                             start += count
-                            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            val cellW = (areaW - gap * (count - 1)) / count
+                            val tileW = if (s.crop) cellW else minOf(cellW, cellH * aspect)
+                            val tileH = if (s.crop) cellH else tileW / aspect
+                            Row(
+                                Modifier.fillMaxWidth().height(tileH),
+                                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                            ) {
                                 for (c in 0 until count) {
                                     val cam = pageCams.getOrNull(rowStart + c)
-                                    Box(Modifier.weight(1f).fillMaxSize().background(Color(0xFF050506))) {
+                                    Box(Modifier.width(tileW).fillMaxHeight().background(Color(0xFF050506))) {
                                         if (cam != null) key(cam.id) {
                                             CameraTile(
                                                 cam, s, tileGrid,
