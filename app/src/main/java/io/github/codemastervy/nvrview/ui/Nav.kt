@@ -8,6 +8,7 @@ sealed interface Route {
     data object Settings : Route
     data object NvrList : Route
     data class NvrEdit(val id: String?) : Route
+    data object QuickAdd : Route
     data object Cameras : Route
     data class CameraEdit(val id: String) : Route
     data object Groups : Route

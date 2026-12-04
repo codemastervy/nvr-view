@@ -25,6 +25,7 @@ import io.github.codemastervy.nvrview.ui.Route
 import io.github.codemastervy.nvrview.ui.screens.AdminScreen
 import io.github.codemastervy.nvrview.ui.screens.CameraMenuScreen
 import io.github.codemastervy.nvrview.ui.screens.HelpScreen
+import io.github.codemastervy.nvrview.ui.screens.QuickAddScreen
 import io.github.codemastervy.nvrview.ui.screens.BackupsScreen
 import io.github.codemastervy.nvrview.ui.screens.CameraEditScreen
 import io.github.codemastervy.nvrview.ui.screens.CamerasScreen
@@ -126,6 +127,7 @@ class MainActivity : ComponentActivity() {
                 Route.Help -> HelpScreen(nav)
                 Route.NvrList -> NvrListScreen(nav)
                 is Route.NvrEdit -> NvrEditScreen(nav, r.id)
+                Route.QuickAdd -> QuickAddScreen(nav)
                 Route.Cameras -> CamerasScreen(nav)
                 is Route.CameraEdit -> CameraEditScreen(nav, r.id)
                 Route.Groups -> GroupsScreen()

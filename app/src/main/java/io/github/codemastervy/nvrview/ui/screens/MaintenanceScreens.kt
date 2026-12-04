@@ -255,7 +255,7 @@ fun OnboardingScreen(nav: Nav) {
             fontSize = 22.sp, color = Palette.textDim)
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 24.dp)) {
             TvButton("Set up with my phone (easiest)", { nav.replace(Route.PhoneSetup) }, primary = true, modifier = Modifier.focusRequester(f))
-            TvButton("Set up with the remote", { nav.replace(Route.NvrEdit(null)) })
+            TvButton("Set up with the remote", { nav.replace(Route.QuickAdd) })
             TvButton("Skip for now", { nav.home() })
         }
         Text("You can change everything later in Settings.", fontSize = 17.sp, color = Palette.textDim, modifier = Modifier.padding(top = 24.dp))

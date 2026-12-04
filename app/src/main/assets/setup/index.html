@@ -32,6 +32,8 @@
   code { font-size:12px; word-break:break-all; color:var(--dim); }
   h2 { font-size:17px; margin:18px 0 6px; }
   .cam { display:grid; grid-template-columns: 1fr auto; gap:6px; }
+  .chip { display:inline-block; margin:4px 6px 0 0; padding:6px 10px; font-size:14px; }
+  .chip small { opacity:.7; }
 </style>
 </head>
 <body>
@@ -48,8 +50,18 @@
 </header>
 <main>
   <section id="nvrs" class="on">
+    <div class="card" id="quick">
+      <h2>Add a recorder</h2>
+      <p class="dim">Type its address and login. The TV works out the brand, the cameras and their names.</p>
+      <div id="scan" class="dim">Looking for recorders on this network…</div>
+      <label>IP address</label><input id="q-host" inputmode="decimal" autocapitalize="off" autocorrect="off" placeholder="192.168.1.20">
+      <label>Username</label><input id="q-user" value="admin" autocapitalize="off" autocorrect="off">
+      <label>Password</label><input id="q-pass" type="password" autocomplete="off">
+      <div class="row" style="margin-top:12px"><button class="p" id="q-go" onclick="quickAdd()">Add</button></div>
+      <div id="q-msg" style="margin-top:10px"></div>
+    </div>
     <div id="nvrList"></div>
-    <button class="p" onclick="editNvr(null)">+ Add a recorder</button>
+    <button onclick="editNvr(null)">Advanced: type the stream details yourself</button>
     <div id="nvrForm" class="card" style="display:none"></div>
   </section>
 
@@ -190,7 +202,7 @@ function editNvr(id) {
     <label><input type="checkbox" id="f-wol" ${n.wolEnabled ? 'checked' : ''}>Wake-on-LAN when it doesn't answer</label>
     <label>MAC address (for Wake-on-LAN)</label><input id="f-mac" value="${esc(n.mac)}" placeholder="AA:BB:CC:DD:EE:FF">
     <div class="row" style="margin-top:12px"><button class="p" onclick="saveNvr()">Save</button>
-      ${id ? `<button onclick="discover('${n.id}', this)">Discover via ONVIF</button><button onclick="api('/api/nvr/wake',{id:'${n.id}'}).then(r=>toast(r.ok?'Wake-up sent':'Check the MAC address', !r.ok))">Wake</button><button class="d" onclick="delNvr('${n.id}')">Delete</button>` : ''}
+      ${id ? `<button onclick="discover('${n.id}', this)">Find cameras automatically</button><button onclick="api('/api/nvr/wake',{id:'${n.id}'}).then(r=>toast(r.ok?'Wake-up sent':'Check the MAC address', !r.ok))">Wake</button><button class="d" onclick="delNvr('${n.id}')">Delete</button>` : ''}
       <button onclick="$('nvrForm').style.display='none'">Close</button></div>`;
   fillPresets(n.presetId); f.scrollIntoView({ behavior: 'smooth' });
 }
@@ -217,8 +229,25 @@ async function saveNvr() {
   render(await api('/api/nvr', { nvr, password: pw || null }));
   toast('Saved. The TV is connecting…'); editNvr(nvr.id);
 }
+async function scan() {
+  try {
+    const list = await api('/api/scan');
+    $('scan').innerHTML = list.length ? 'Found on this network: ' + list.map(f => `<button class="chip" onclick="$('q-host').value='${esc(f.ip)}'">${esc(f.ip)}${f.added ? ' ✓' : ''}<small> ${esc(f.hint)}</small></button>`).join(' ')
+      : 'No recorders found automatically. Type the address (the recorder\'s own screen shows it under Network).';
+  } catch (e) { $('scan').textContent = ''; }
+}
+async function quickAdd() {
+  const host = $('q-host').value.trim(); if (!host) { toast('Type the IP address first', true); return; }
+  const b = $('q-go'); b.disabled = true; b.textContent = 'Working… (up to a minute)'; $('q-msg').textContent = '';
+  try {
+    const r = await api('/api/nvr/auto', { host, username: $('q-user').value.trim(), password: $('q-pass').value });
+    $('q-msg').textContent = r.message; $('q-msg').style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
+    render(r.state);
+    if (r.ok) { $('q-host').value = ''; $('q-pass').value = ''; scan(); }
+  } finally { b.disabled = false; b.textContent = 'Add'; }
+}
 async function delNvr(id) { if (!confirm('Delete this recorder and its cameras?')) return; render(await api('/api/nvr/delete', { id })); $('nvrForm').style.display = 'none'; }
-async function discover(id, btn) { btn.disabled = true; btn.textContent = 'Discovering…'; try { const r = await api('/api/nvr/discover', { id }); toast(r.message, !r.ok); render(r.state); editNvr(id); } finally { btn.disabled = false; btn.textContent = 'Discover via ONVIF'; } }
+async function discover(id, btn) { btn.disabled = true; btn.textContent = 'Working…'; try { const r = await api('/api/nvr/auto', { id }); toast(r.message, !r.ok); render(r.state); editNvr(id); } finally { btn.disabled = false; btn.textContent = 'Find cameras automatically'; } }
 async function setCam(id, patch) { const cam = Object.assign({}, S.config.cameras.find(c => c.id === id), patch); render(await api('/api/camera', { camera: cam })); }
 async function move(id, delta) { render(await api('/api/camera/move', { id, delta })); }
 async function testCam(id, kind, btn) {
@@ -269,7 +298,7 @@ async function showLogs() { const t = $('logs'); t.value = await api('/api/logs'
 async function copyLogs() { const txt = await api('/api/logs'); try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch (e) { $('logs').value = txt; $('logs').style.display = 'block'; $('logs').select(); toast('Select and copy the text below'); } }
 async function loadShot() { const r = await fetch('/api/snapshot.jpg', { headers: { 'X-Token': T } }); if (!r.ok) return toast('No snapshot yet. Take one on the TV first.', true); $('shot').src = URL.createObjectURL(await r.blob()); $('shot').style.display = 'block'; }
 
-api('/api/state').then(render);
+api('/api/state').then(render); scan();
 setInterval(() => { if (document.visibilityState === 'visible' && !$('nvrForm').contains(document.activeElement) && !document.activeElement.matches('input,select,textarea')) api('/api/state').then(render).catch(() => {}); }, 8000);
 </script>
 </body>

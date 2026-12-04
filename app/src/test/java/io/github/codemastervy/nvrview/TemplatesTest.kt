@@ -103,3 +103,22 @@ class FitLayoutTest {
         org.junit.Assert.assertEquals(listOf(2, 1), fit(3))
     }
 }
+
+class AutoSetupTest {
+    @org.junit.Test fun candidatesPutTheGuessedBrandFirstAndSingleCamerasLast() {
+        val c = io.github.codemastervy.nvrview.stream.AutoSetup.candidates(io.github.codemastervy.nvrview.model.Brand.PROVISION)
+        org.junit.Assert.assertEquals(io.github.codemastervy.nvrview.model.Brand.PROVISION, c.first().brand)
+        org.junit.Assert.assertTrue(c.takeLastWhile { it.cameraDirect }.isNotEmpty())
+        org.junit.Assert.assertTrue(c.none { it.main.isEmpty() })
+        org.junit.Assert.assertEquals(io.github.codemastervy.nvrview.model.Brand.REOLINK, io.github.codemastervy.nvrview.stream.AutoSetup.candidates(null).first().brand)
+    }
+
+    @org.junit.Test fun brandHints() {
+        val a = io.github.codemastervy.nvrview.stream.AutoSetup
+        org.junit.Assert.assertEquals(io.github.codemastervy.nvrview.model.Brand.REOLINK, a.guessBrand(setOf(554, 9000)))
+        org.junit.Assert.assertEquals(io.github.codemastervy.nvrview.model.Brand.PROVISION, a.guessBrand(setOf(554, 6036)))
+        org.junit.Assert.assertNull(a.guessBrand(setOf(554)))
+        org.junit.Assert.assertEquals(io.github.codemastervy.nvrview.model.Brand.PROVISION, a.brandFromUri("rtsp://x/chID=1&streamType=main"))
+        org.junit.Assert.assertEquals(io.github.codemastervy.nvrview.model.Brand.REOLINK, a.brandFromUri("rtsp://x/Preview_01_sub"))
+    }
+}

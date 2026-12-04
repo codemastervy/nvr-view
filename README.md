@@ -10,6 +10,7 @@ The launcher label is **Cameras**. It works with Reolink, Provision-ISR, Hikvisi
 - **Lots of cameras:** a TV can only decode a limited number of live streams at once (Settings → Picture and tour → *Most cameras playing at once*, default 9). With more cameras than that, tiles show each camera's latest still picture. The live slots then work through them a few cameras at a time, refreshing each still. The camera you've selected is always live. With the default limit, 64 cameras each refresh about every 40 seconds. Up to 256 cameras fit on one screen; beyond that, Channel ± changes page.
 - Other remote keys: Channel ± changes page, Play/Pause starts the tour, Menu opens Settings.
 - Reconnects on its own with back-off. A tile that drops shows "Reconnecting…" or "Offline" with the last time it was seen.
+- **Adding a recorder takes three fields**: IP (or pick it from the recorders found on the network), username, password. The app works out the brand, stream format, number of cameras and, on Reolink, the camera names.
 - **Set up from my phone**: Settings shows a QR code. Scan it with a phone on the same Wi-Fi and a setup page opens on the phone, where you can add recorders, type passwords, rename and arrange cameras, take backups and read the logs.
 - Updates itself from GitHub Releases. Remote `config.json`. Automatic config snapshots with one-click restore. Support and diagnostics screens.
 
@@ -104,7 +105,18 @@ On Android 17 the app also asks for **"access local network devices"**. Allow it
 
 ## Adding a recorder
 
-The easiest way is **Settings → Set up from my phone**. Scan the QR code, then fill in the form on the phone. Or use **Settings → Recorders → Add recorder** with the remote.
+**Settings → Recorders → + Add a recorder** (or *Set up with the remote* on the welcome screen). The TV lists the recorders it finds on the network. Pick one (or type its IP), type the password, press **Add**. The phone page has the same three-field form at the top.
+
+The app then works the rest out by itself:
+
+1. Checks which ports answer, so "wrong IP" and "streaming switched off" give different messages.
+2. **Reolink:** logs in to the recorder's own API (the password is sent in the request body, never in a URL), reads the model, the channel count and the camera names, and hides empty channels.
+3. **ONVIF** on the usual ports (8000, 80, 8080, 8899, 2020): channel count and exact stream addresses, for any brand. Addresses are only used if they actually play.
+4. Otherwise it tries every known stream address format (Reolink, all the Provision variants, Hikvision, Dahua) until one plays, then counts the channels.
+
+A rejected password stops it straight away (one try), so it never locks the recorder's login. When it can't finish it says what to change, for example where to switch RTSP on for that brand.
+
+For a recorder that's already added, **Find cameras automatically** on its page runs the same thing again (for example after cameras are added to the recorder). **Advanced setup** still lets you pick the brand, preset and URL templates yourself:
 
 | Field | Notes |
 |---|---|
@@ -117,7 +129,7 @@ The easiest way is **Settings → Set up from my phone**. Scan the QR code, then
 
 Each camera row has a **Test** button. It connects, shows a picture, and if it fails it shows the exact error in plain English (wrong password, not found, unreachable, codec not supported…). Settings → Help → Diagnostics shows the exact URL tried (password masked), codec, resolution and transport.
 
-**ONVIF discovery** (the *Find cameras (ONVIF)* button) logs in over ONVIF (WS-Security digest, with HTTP digest as fallback). It lists the recorder's video sources and fills in each camera's main and sub stream address. When the preset URLs don't work, use this.
+**ONVIF discovery** (part of *Find cameras automatically*) logs in over ONVIF (WS-Security digest, with HTTP digest as fallback). It lists the recorder's video sources and fills in each camera's main and sub stream address. When the preset URLs don't work, use this.
 
 ### Finding the settings on the recorder
 

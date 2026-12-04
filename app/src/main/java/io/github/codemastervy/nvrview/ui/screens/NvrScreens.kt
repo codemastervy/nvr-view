@@ -21,7 +21,7 @@ import io.github.codemastervy.nvrview.model.Brand
 import io.github.codemastervy.nvrview.model.Camera
 import io.github.codemastervy.nvrview.model.Ids
 import io.github.codemastervy.nvrview.model.Nvr
-import io.github.codemastervy.nvrview.stream.Onvif
+import io.github.codemastervy.nvrview.stream.AutoSetup
 import io.github.codemastervy.nvrview.stream.Presets
 import io.github.codemastervy.nvrview.ui.ChoiceItem
 import io.github.codemastervy.nvrview.ui.ConfirmDialog
@@ -47,7 +47,7 @@ fun NvrListScreen(nav: Nav) {
     val cfg by NvrViewApp.instance.config.config.collectAsState()
     val health by NvrViewApp.instance.streams.health.collectAsState()
     SettingsPage("Recorders (NVRs)", "Each recorder's cameras are added automatically, one per channel.") {
-        item { RowItem("+ Add a recorder", "Reolink, Provision-ISR, ONVIF or any RTSP device") { nav.go(Route.NvrEdit(null)) } }
+        item { RowItem("+ Add a recorder", "Type its address and login; the app finds the cameras") { nav.go(Route.QuickAdd) } }
         item { RowItem("Add from my phone", "Scan a QR code and type on your phone instead") { nav.go(Route.PhoneSetup) } }
         cfg.nvrs.forEach { n ->
             item(key = n.id) {
@@ -124,17 +124,21 @@ fun NvrEditScreen(nav: Nav, id: String?) {
         item {
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvButton("Save", { save() }, primary = true)
-                TvButton(if (busy) "Discovering…" else "Discover via ONVIF", {
+                TvButton(if (busy) "Working…" else "Find cameras automatically", {
                     if (busy) return@TvButton
-                    busy = true; message = "Asking the recorder for its cameras over ONVIF…"
+                    busy = true; message = "Looking at the recorder…"
                     scope.launch {
                         app.config.update { NvrOps.saveNvr(it, draft, newPassword) }
                         newPassword = null
                         val n = app.config.current.nvr(draft.id)!!
-                        val result = withContext(Dispatchers.IO) { Onvif.discoverInto(app.config.current, n, app.streams.password(n)) }
-                        result.onSuccess { (newCfg, summary) ->
-                            app.config.replace(newCfg); draft = newCfg.nvr(draft.id)!!; message = summary; app.streams.restartAll()
-                        }.onFailure { message = Onvif.plainError(it) }
+                        val pw = app.streams.password(n)
+                        val out = withContext(Dispatchers.IO) { AutoSetup.run(n, pw) { p -> message = p } }
+                        if (out.ok) {
+                            app.config.update { AutoSetup.apply(it, out, pw) }
+                            draft = app.config.current.nvr(draft.id)!!
+                            app.streams.restartAll()
+                        }
+                        message = out.message
                         busy = false
                     }
                 })

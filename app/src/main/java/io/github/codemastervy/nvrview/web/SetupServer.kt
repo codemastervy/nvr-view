@@ -18,7 +18,7 @@ import io.github.codemastervy.nvrview.model.Nvr
 import io.github.codemastervy.nvrview.model.Settings
 import io.github.codemastervy.nvrview.model.StreamKind
 import io.github.codemastervy.nvrview.remote.RemoteMerge
-import io.github.codemastervy.nvrview.stream.Onvif
+import io.github.codemastervy.nvrview.stream.AutoSetup
 import io.github.codemastervy.nvrview.stream.Presets
 import io.github.codemastervy.nvrview.stream.RtspProbe
 import io.github.codemastervy.nvrview.support.Diagnostics
@@ -112,15 +112,24 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
             event("Removed a recorder")
             json(state())
         }
-        "/api/nvr/discover" -> {
-            val id = body(s).str("id")
-            val nvr = app.config.current.nvr(id) ?: error("Unknown recorder")
-            val pw = runBlocking(Dispatchers.Main) { app.streams.password(nvr) }
-            val r = Onvif.discoverInto(app.config.current, nvr, pw)
-            r.onSuccess { (cfg, msg) -> runBlocking { app.config.replace(cfg); withContext(Dispatchers.Main) { app.streams.restartAll() } }; event(msg) }
+        "/api/scan" -> json(buildJsonArray {
+            runBlocking { AutoSetup.scan() }.forEach { f ->
+                add(buildJsonObject { put("ip", f.ip); put("hint", f.hint); put("added", app.config.current.nvrs.any { it.host == f.ip }) })
+            }
+        })
+        // Quick add (no id) or "find cameras automatically" for a saved recorder (id, password optional).
+        "/api/nvr/auto", "/api/nvr/discover" -> {
+            val b = body(s)
+            val existing = b["id"]?.jsonPrimitive?.contentOrNull?.let { app.config.current.nvr(it) }
+            val typed = b["password"]?.jsonPrimitive?.contentOrNull
+            val base = existing ?: Nvr(id = io.github.codemastervy.nvrview.model.Ids.new("nvr"), name = "",
+                host = b.str("host"), username = b["username"]?.jsonPrimitive?.contentOrNull?.trim()?.ifEmpty { null } ?: "admin")
+            val pw = if (existing != null && typed.isNullOrEmpty()) runBlocking(Dispatchers.Main) { app.streams.password(existing) } else typed ?: ""
+            val out = runBlocking { AutoSetup.run(base, pw) }
+            if (out.ok) { update { AutoSetup.apply(it, out, pw) }; event(out.message) }
             json(buildJsonObject {
-                put("ok", r.isSuccess)
-                put("message", r.fold({ it.second }, { Onvif.plainError(it) }))
+                put("ok", out.ok)
+                put("message", out.message)
                 put("state", state())
             })
         }
