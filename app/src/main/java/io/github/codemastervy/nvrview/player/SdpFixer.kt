@@ -55,7 +55,16 @@ object SdpFixer {
         val payload get() = m.split(Regex("\\s+")).getOrNull(3)
         fun rtpmap(): String? = payload?.let { pt -> lines.firstOrNull { it.startsWith("a=rtpmap:$pt ") || it.startsWith("a=rtpmap:$pt\t") } }
         val encoding get() = rtpmap()?.substringAfter(' ')?.trim()?.substringBefore('/')?.uppercase()
-        fun fmtpIndex(): Int = payload?.let { pt -> lines.indexOfFirst { it.startsWith("a=fmtp:$pt ") || it == "a=fmtp:$pt" } } ?: -1
+        fun fmtpIndex(): Int {
+            val pt = payload ?: return -1
+            val exact = lines.indexOfFirst { it.startsWith("a=fmtp:$pt ") || it == "a=fmtp:$pt" }
+            if (exact >= 0) return exact
+            // Some recorders (TVT/Provision H.265) tag the only fmtp line with a payload type that
+            // differs from the m=/rtpmap format. Media3 keeps just the last fmtp line in a media block,
+            // so a stray mismatched fmtp would clobber the one we add. Reuse it in place (rebuilt with the
+            // real payload type) instead of inserting a duplicate.
+            return lines.indexOfFirst { it.startsWith("a=fmtp:") }
+        }
     }
 
     fun fix(sdp: String, stripAudio: Boolean, params: VideoParams?): Result {

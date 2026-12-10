@@ -179,12 +179,24 @@ private fun Element.int(name: String) = first(name)?.textContent?.trim()?.toIntO
 object Onvif {
     data class Channel(val sourceToken: String, val main: OnvifClient.Profile, val sub: OnvifClient.Profile?)
 
-    /** Groups profiles by video source (= channel); highest resolution is main, next is sub. */
+    /** Groups profiles into cameras; highest resolution is main, next is sub.
+     *  Prefers the recorder's channel id in the stream URL: TVT/Provision expose a camera's
+     *  main and sub as separate ONVIF "sources" (different source tokens), which would otherwise
+     *  split one camera into two tiles. Falls back to the video source token (Reolink and most others). */
     fun channels(profiles: List<OnvifClient.Profile>): List<Channel> =
-        profiles.groupBy { it.sourceToken.ifEmpty { it.token } }.map { (src, ps) ->
-            val sorted = ps.sortedByDescending { it.width * it.height }
-            Channel(src, sorted.first(), sorted.getOrNull(1))
-        }
+        profiles.groupBy { chIdOf(it.uri) ?: it.sourceToken.ifEmpty { it.token } }.entries
+            .sortedBy { it.key.toIntOrNull() ?: Int.MAX_VALUE }
+            .map { (src, ps) ->
+                val sorted = ps.sortedByDescending { it.width * it.height }
+                Channel(src, sorted.first(), sorted.getOrNull(1))
+            }
+
+    private fun chIdOf(uri: String?): String? =
+        uri?.let { Regex("chID=(\\d+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.getOrNull(1) }
+
+    /** We always stream over TCP (RTSP interleaved); ask the recorder for TCP too, so a
+     *  linkType=udp hint in the URL doesn't fight the transport we set up. */
+    private fun forceTcp(uri: String) = uri.replace(Regex("linkType=udp", RegexOption.IGNORE_CASE), "linkType=tcp")
 
     fun stripCredentials(uri: String) = uri.replaceFirst(Regex("""^(rtsp://)[^@/]*@""", RegexOption.IGNORE_CASE), "$1")
 
@@ -195,11 +207,13 @@ object Onvif {
         val media = c.mediaUrl()
         val profiles = c.profiles(media)
         if (profiles.isEmpty()) throw OnvifException("The recorder reported no video profiles.", "GetProfiles empty")
+        // Fetch every profile's stream address first, so channels() can group by the channel id in the URL.
+        for (p in profiles) {
+            p.uri = runCatching { forceTcp(stripCredentials(c.streamUri(media, p.token))) }.getOrNull()
+        }
         val chans = channels(profiles)
         for (ch in chans) {
-            ch.main.uri = stripCredentials(c.streamUri(media, ch.main.token))
-            ch.sub?.let { it.uri = runCatching { stripCredentials(c.streamUri(media, it.token)) }.getOrNull() }
-            AppLog.i("ONVIF", "Source ${ch.sourceToken}: main ${ch.main.width}x${ch.main.height} ${ch.main.encoding} ${ch.main.uri}; sub ${ch.sub?.let { "${it.width}x${it.height} ${it.encoding} ${it.uri}" }}")
+            AppLog.i("ONVIF", "Channel ${ch.sourceToken}: main ${ch.main.width}x${ch.main.height} ${ch.main.encoding} ${ch.main.uri}; sub ${ch.sub?.let { "${it.width}x${it.height} ${it.encoding} ${it.uri}" }}")
         }
         return chans
     }

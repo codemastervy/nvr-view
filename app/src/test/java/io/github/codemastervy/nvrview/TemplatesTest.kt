@@ -206,6 +206,19 @@ class SdpFixerTest {
         org.junit.Assert.assertTrue(r.sdp, r.sdp.contains("a=fmtp:98 sprop-vps=QAE=;sprop-sps=QgE=;sprop-pps=RAE="))
     }
 
+    @org.junit.Test fun h265FmtpTaggedWithADifferentPayloadType() {
+        // Real Provision-ISR NVR (seen on hardware 2026-12-10): the media/rtpmap is payload 98,
+        // but the fmtp is tagged 62. Media3 keeps only the last fmtp per media block, so our added
+        // fmtp must REPLACE the stray one in place (rebuilt with PT 98), not sit beside it -- otherwise
+        // the leftover a=fmtp:62 (no sprop-vps) clobbers it and playback fails "missing sprop-vps".
+        val sdp = "v=0\r\ns=x\r\nt=0 0\r\nm=video 0 RTP/AVP 98\r\na=control:track1\r\n" +
+            "a=rtpmap:98 H265/90000\r\na=fmtp:62 profile-level-id=42e032;sprop-parameter-sets=RAHA8saNA7JA;packetization-mode=1\r\n"
+        val r = F.fix(sdp, true, io.github.codemastervy.nvrview.player.SdpFixer.VideoParams("H265", "QgE=", "RAE=", "QAE="))
+        org.junit.Assert.assertTrue(r.sdp, r.sdp.contains("a=fmtp:98"))
+        org.junit.Assert.assertTrue(r.sdp, r.sdp.contains("sprop-vps=QAE=") && r.sdp.contains("sprop-sps=QgE=") && r.sdp.contains("sprop-pps=RAE="))
+        org.junit.Assert.assertFalse("stray mismatched fmtp must be gone: ${r.sdp}", r.sdp.contains("a=fmtp:62"))
+    }
+
     @org.junit.Test fun keyIgnoresCredentialsAndDefaultPort() {
         org.junit.Assert.assertEquals(F.key("rtsp://10.0.0.5/chID=1&streamType=sub"), F.key("rtsp://admin:p%40ss@10.0.0.5:554/chID=1&streamType=sub"))
     }
@@ -253,11 +266,65 @@ class SdpFixerTest {
         org.junit.Assert.assertEquals("QgGqu8w=", f.params()?.sps)
     }
 
+    @org.junit.Test fun versionCompareIsNumericNotLexical() {
+        val V = io.github.codemastervy.nvrview.update.Versions
+        org.junit.Assert.assertTrue(V.compare("0.2.10", "0.2.9") > 0)   // 10 > 9, not "10" < "9"
+        org.junit.Assert.assertTrue(V.compare("1.0.0", "0.9.9") > 0)
+        org.junit.Assert.assertEquals(0, V.compare("v0.2.4", "0.2.4"))  // the v prefix is ignored
+    }
+
+    @org.junit.Test fun updateDetectionAcrossReleases() {
+        val V = io.github.codemastervy.nvrview.update.Versions
+        org.junit.Assert.assertTrue(V.isNewer("v0.2.4", "0.2.3"))       // the release this session ships
+        org.junit.Assert.assertFalse(V.isNewer("v0.2.3", "0.2.3"))      // same version: no update
+        org.junit.Assert.assertFalse(V.isNewer("v0.2.2", "0.2.3"))      // older release: no downgrade
+        // A pre-release sorts below the matching final, so it isn't offered over it.
+        org.junit.Assert.assertFalse(V.isNewer("v1.0.0-beta.1", "1.0.0"))
+        org.junit.Assert.assertTrue(V.isNewer("v1.0.0", "1.0.0-beta.1"))
+    }
+
     @org.junit.Test fun recordSdpStoresUnderTheStreamKeyForDiagnostics() {
         val url = "rtsp://admin:p%40ss@10.0.0.9:554/chID=3&streamType=main&linkType=tcp"
         val sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n"
         F.recordSdp(F.key(url), sdp)
         // Diagnostics looks it up by the same key, computed from the credential-free camera URL.
         org.junit.Assert.assertEquals(sdp, F.lastSdp[F.key("rtsp://10.0.0.9/chID=3&streamType=main&linkType=tcp")])
+    }
+}
+
+class OnvifChannelsTest {
+    private fun profile(src: String, w: Int, h: Int, uri: String) =
+        io.github.codemastervy.nvrview.stream.OnvifClient.Profile(
+            token = src, name = src, sourceToken = src, encoding = "H265", width = w, height = h, uri = uri)
+
+    @org.junit.Test fun groupsProvisionMainAndSubByChannelIdNotSourceToken() {
+        // Real Provision-ISR (hardware 2026-12-10): each camera's main and sub are separate ONVIF
+        // "sources" with DIFFERENT source tokens, so grouping by source token made 3 cameras into 6
+        // tiles. Group by the chID=N in the stream URL instead.
+        val profiles = listOf(
+            profile("entities_1_0_1", 1920, 1080, "rtsp://10.0.0.1:554/chID=1&streamType=main&linkType=udp"),
+            profile("entities_1_1_1", 704, 576, "rtsp://10.0.0.1:554/chID=1&streamType=sub&linkType=udp"),
+            profile("entities_2_0_1", 1920, 1080, "rtsp://10.0.0.1:554/chID=2&streamType=main&linkType=udp"),
+            profile("entities_2_1_1", 704, 576, "rtsp://10.0.0.1:554/chID=2&streamType=sub&linkType=udp"),
+            profile("entities_3_0_1", 1920, 1080, "rtsp://10.0.0.1:554/chID=3&streamType=main&linkType=udp"),
+            profile("entities_3_1_1", 704, 576, "rtsp://10.0.0.1:554/chID=3&streamType=sub&linkType=udp"),
+        )
+        val chans = io.github.codemastervy.nvrview.stream.Onvif.channels(profiles)
+        org.junit.Assert.assertEquals(3, chans.size)
+        chans.forEach {
+            org.junit.Assert.assertTrue("main is higher-res", it.main.width >= (it.sub?.width ?: 0))
+            org.junit.Assert.assertNotNull("each camera keeps its sub stream", it.sub)
+        }
+    }
+
+    @org.junit.Test fun fallsBackToSourceTokenWhenNoChannelIdInUrl() {
+        // Reolink-style URLs have no chID=, so grouping stays by source token (one source per channel).
+        val profiles = listOf(
+            profile("src1", 2560, 1920, "rtsp://10.0.0.2:554/h264Preview_01_main"),
+            profile("src1", 640, 480, "rtsp://10.0.0.2:554/h264Preview_01_sub"),
+            profile("src2", 2560, 1920, "rtsp://10.0.0.2:554/h264Preview_02_main"),
+        )
+        val chans = io.github.codemastervy.nvrview.stream.Onvif.channels(profiles)
+        org.junit.Assert.assertEquals(2, chans.size)
     }
 }
