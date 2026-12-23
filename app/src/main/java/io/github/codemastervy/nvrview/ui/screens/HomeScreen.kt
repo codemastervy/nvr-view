@@ -114,7 +114,8 @@ fun HomeScreen(nav: Nav, session: HomeSession) {
                 Key.ChannelDown, Key.PageUp, Key.MediaPrevious, Key.MediaRewind -> { page = (page - 1 + pages) % pages; true }
                 Key.MediaPlayPause, Key.MediaPlay -> { session.tour = !tour; true }
                 Key.Menu -> { nav.go(Route.Settings); true }
-                else -> false
+                // 1-9 on the remote opens that camera.
+                else -> digit(ev.key)?.let { cams.getOrNull(it - 1) }?.let { openFull(it); true } ?: false
             }
         }
     ) {
@@ -373,11 +374,12 @@ fun timeOf(t: Long): String {
 }
 
 @Composable
-fun Clock(modifier: Modifier = Modifier, size: Int = 24) {
+fun Clock(modifier: Modifier = Modifier, size: Int = 24, pattern: String = "HH:mm", color: Color = Palette.text) {
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000L - now % 1000L) } }
-    Text(java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)),
-        fontSize = size.sp, color = Palette.text, fontWeight = FontWeight.Medium, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"), modifier = modifier)
+    Text(java.text.SimpleDateFormat(pattern, locale).format(java.util.Date(now)),
+        fontSize = size.sp, color = color, fontWeight = FontWeight.Medium, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"), modifier = modifier)
 }
 
 /** Slim bar that only appears when a camera is offline; plain enough to read out over the phone. */

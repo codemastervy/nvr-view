@@ -1,5 +1,7 @@
 package io.github.codemastervy.nvrview.web
 
+import io.github.codemastervy.nvrview.data.Outages
+import io.github.codemastervy.nvrview.util.Safe
 import androidx.media3.common.util.UnstableApi
 import fi.iki.elonen.NanoHTTPD
 import io.github.codemastervy.nvrview.BuildConfig
@@ -56,11 +58,18 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
     val token: String = ByteArray(12).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     val lastEvent = MutableStateFlow<String?>(null)
     val clients = MutableStateFlow(0)
-    private val seenClients = mutableSetOf<String>()
+    private val seenClients = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     fun url(): String? = NetInfo.localIp(app)?.let { "http://$it:$listeningPort/?t=$token" }
 
-    override fun serve(session: IHTTPSession): Response {
+    override fun serve(session: IHTTPSession): Response = answer(session).apply {
+        addHeader("X-Content-Type-Options", "nosniff")
+        addHeader("Referrer-Policy", "no-referrer")   // the address holds the one-time key
+        addHeader("X-Frame-Options", "DENY")
+        addHeader("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
+    }
+
+    private fun answer(session: IHTTPSession): Response {
         val remote = session.remoteIpAddress ?: ""
         val addr = runCatching { InetAddress.getByName(remote) }.getOrNull()
         if (addr == null || !(addr.isSiteLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress)) {
@@ -69,8 +78,10 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
         val path = session.uri
         if (path == "/" || path == "/index.html") return asset("setup/index.html", "text/html; charset=utf-8")
         val t = session.headers["x-token"] ?: session.parameters["t"]?.firstOrNull()
-        if (t != token) return text(Response.Status.UNAUTHORIZED, "This page has expired. Scan the QR code on the TV again.")
+        if (!Safe.sameSecret(t, token)) return text(Response.Status.UNAUTHORIZED, "This page has expired. Scan the QR code on the TV again.")
         if (seenClients.add(remote)) { clients.value = seenClients.size; event("Phone connected") }
+        if (session.method != Method.POST && path !in READ_ONLY) return text(Response.Status.METHOD_NOT_ALLOWED, "Use POST")
+        if ((session.headers["content-length"]?.toLongOrNull() ?: 0) > MAX_BODY) return tooBig()
         return try {
             route(session, path)
         } catch (e: Exception) {
@@ -78,6 +89,10 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
             json(buildJsonObject { put("ok", false); put("message", e.message ?: "Something went wrong") }, Response.Status.BAD_REQUEST)
         }
     }
+
+    private fun tooBig() = json(buildJsonObject { put("ok", false); put("message", "That file is too big to be a setup file.") }, Response.Status.PAYLOAD_TOO_LARGE)
+
+    private fun JsonObject.need(k: String): JsonElement = requireNotNull(this[k]) { "The request is missing \"$k\"." }
 
     private fun body(session: IHTTPSession): JsonObject {
         val files = HashMap<String, String>()
@@ -100,9 +115,9 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
         "/api/state" -> json(state())
         "/api/nvr" -> {
             val b = body(s)
-            val nvr = AppJson.decodeFromJsonElement(Nvr.serializer(), b["nvr"]!!)
+            val nvr = AppJson.decodeFromJsonElement(Nvr.serializer(), b.need("nvr"))
             val pw = b["password"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
-            update { NvrOps.saveNvr(it, nvr.copy(passwordEnc = ""), pw) }
+            update { NvrOps.saveNvr(it, nvr.copy(passwordEnc = ""), pw).requireSafeIds() }
             event("Saved recorder ${nvr.name}")
             json(state())
         }
@@ -138,14 +153,14 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
             json(buildJsonObject { put("ok", WakeOnLan.send(nvr.mac, nvr.host)) })
         }
         "/api/camera" -> {
-            val cam = AppJson.decodeFromJsonElement(Camera.serializer(), body(s)["camera"]!!)
+            val cam = AppJson.decodeFromJsonElement(Camera.serializer(), body(s).need("camera"))
             update { NvrOps.updateCamera(it, cam) }
             event("Updated camera ${cam.name}")
             json(state())
         }
         "/api/camera/move" -> {
             val b = body(s)
-            update { NvrOps.move(it, b.str("id"), b["delta"]!!.jsonPrimitive.int) }
+            update { NvrOps.move(it, b.str("id"), b.need("delta").jsonPrimitive.int) }
             json(state())
         }
         "/api/camera/test" -> {
@@ -161,19 +176,19 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
             })
         }
         "/api/groups" -> {
-            val groups = AppJson.decodeFromJsonElement(ListSerializer(Group.serializer()), body(s)["groups"]!!)
-            update { c -> c.copy(groups = groups, cameras = c.cameras.map { cam -> if (cam.groupId != null && groups.none { it.id == cam.groupId }) cam.copy(groupId = null) else cam }) }
+            val groups = AppJson.decodeFromJsonElement(ListSerializer(Group.serializer()), body(s).need("groups"))
+            update { c -> c.copy(groups = groups, cameras = c.cameras.map { cam -> if (cam.groupId != null && groups.none { it.id == cam.groupId }) cam.copy(groupId = null) else cam }).requireSafeIds() }
             event("Rooms updated")
             json(state())
         }
         "/api/layouts" -> {
-            val layouts = AppJson.decodeFromJsonElement(ListSerializer(LayoutPreset.serializer()), body(s)["layouts"]!!)
-            update { it.copy(layouts = layouts) }
+            val layouts = AppJson.decodeFromJsonElement(ListSerializer(LayoutPreset.serializer()), body(s).need("layouts"))
+            update { it.copy(layouts = layouts).requireSafeIds() }
             event("Layouts updated")
             json(state())
         }
         "/api/settings" -> {
-            val patch = body(s)["settings"]!!.jsonObject
+            val patch = body(s).need("settings").jsonObject
             update { c ->
                 val cur = AppJson.encodeToJsonElement(Settings.serializer(), c.settings).jsonObject
                 c.copy(settings = AppJson.decodeFromJsonElement(Settings.serializer(), JsonObject(cur + patch)))
@@ -201,7 +216,7 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
             addHeader("Content-Disposition", "attachment; filename=\"nvrview-config.json\"")
         }
         "/api/import" -> {
-            val incoming = body(s)["config"]!!.jsonObject
+            val incoming = body(s).need("config").jsonObject
             app.backups.take("before import from phone", "before-import")
             update { RemoteMerge.merge(it, incoming) }
             event("Imported a setup file")
@@ -222,8 +237,15 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
             }
         }
         "/api/backups/import" -> {
-            app.backups.import(AppJson.encodeToString(JsonElement.serializer(), body(s)["snapshot"]!!))
+            app.backups.import(AppJson.encodeToString(JsonElement.serializer(), body(s).need("snapshot")))
             json(backups())
+        }
+        // The last still picture of a camera, so it's clear which one is being renamed.
+        "/api/still" -> {
+            val cam = app.config.current.camera(s.parameters["id"]?.firstOrNull() ?: "")
+            val f = cam?.let { app.streams.thumbFile(it.id) }
+            if (f == null || !f.exists()) text(Response.Status.NOT_FOUND, "No picture yet")
+            else newFixedLengthResponse(Response.Status.OK, "image/jpeg", f.inputStream(), f.length()).apply { addHeader("Cache-Control", "no-store") }
         }
         "/api/snapshot.jpg" -> {
             val f = FrameSaver.latestFile(app)
@@ -243,6 +265,12 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
             put("version", BuildConfig.VERSION_NAME)
             put("hasGithubToken", cfg.secretsEnc.containsKey("githubToken"))
             put("config", AppJson.encodeToJsonElement(AppConfig.serializer(), cfg.withoutSecrets()))
+            put("stills", buildJsonObject { cfg.cameras.forEach { c -> app.streams.thumbFile(c.id).lastModified().takeIf { it > 0 }?.let { put(c.id, it) } } })
+            put("outages", buildJsonArray {
+                app.streams.outages.list.value.take(20).forEach { o ->
+                    add(buildJsonObject { put("name", o.name); put("start", o.start); put("length", if (o.end > 0) Outages.length(o.end - o.start) else ""); put("reason", o.reason) })
+                }
+            })
             put("hasPassword", buildJsonObject { cfg.nvrs.forEach { put(it.id, it.passwordEnc.isNotEmpty()) } })
             put("health", buildJsonObject {
                 health.forEach { (id, h) -> putJsonObject(id) { put("online", h.online?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull); put("error", h.lastError ?: ""); put("codec", h.codec ?: ""); put("resolution", h.resolution ?: "") } }
@@ -278,6 +306,8 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
 
     companion object {
         const val PORT = 8642
+        private const val MAX_BODY = 4L * 1024 * 1024
+        private val READ_ONLY = setOf("/api/state", "/api/scan", "/api/logs", "/api/export", "/api/backups", "/api/backups/export", "/api/still", "/api/snapshot.jpg")
         fun startOn(app: NvrViewApp): SetupServer {
             var last: Exception? = null
             for (p in PORT..PORT + 10) {

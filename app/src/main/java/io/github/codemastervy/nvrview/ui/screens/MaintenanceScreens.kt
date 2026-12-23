@@ -62,7 +62,7 @@ fun UpdatesScreen() {
     val st by app.updater.state.collectAsState()
     val s = cfg.settings
     val scope = rememberCoroutineScope()
-    val activity = LocalContext.current as Activity
+    val activity = androidx.activity.compose.LocalActivity.current ?: return
     var msg by remember { mutableStateOf<String?>(null) }
     fun set(f: (Settings) -> Settings) = scope.launch { app.config.update { it.copy(settings = f(it.settings)) } }
     SettingsPage("Updates", "Installed: ${BuildConfig.VERSION_NAME}. Last check: ${app.runtime.lastUpdateResult}") {
@@ -99,7 +99,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
     val app = NvrViewApp.instance
     val st by app.updater.state.collectAsState()
     val scope = rememberCoroutineScope()
-    val activity = LocalContext.current as Activity
+    val activity = androidx.activity.compose.LocalActivity.current ?: return
     var msg by remember { mutableStateOf<String?>(null) }
     val info = when (val x = st) { is UpdateState.Available -> x.info; is UpdateState.Ready -> x.info; is UpdateState.Downloading -> x.info; else -> null } ?: return
     TvDialog(onDismiss, width = 760.dp) {

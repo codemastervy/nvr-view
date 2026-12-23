@@ -33,9 +33,8 @@ object RtspProbe {
         }
         val host = uri.host ?: return Result(false, message = ErrorText.BAD_URL)
         val port = if (uri.port > 0) uri.port else 554
-        val (user, pass) = uri.rawUserInfo?.let {
-            URLDecoder.decode(it.substringBefore(':'), "UTF-8") to URLDecoder.decode(it.substringAfter(':', ""), "UTF-8")
-        } ?: ("" to "")
+        if (port > 65535) return Result(false, message = ErrorText.BAD_URL)
+        val (user, pass) = credentials(uri)
         // Request URL without credentials.
         val reqUrl = url.replaceFirst(Regex("""^rtsp://[^@/]*@""", RegexOption.IGNORE_CASE), "rtsp://")
         try {
@@ -83,13 +82,24 @@ object RtspProbe {
             return Result(false, message = ErrorText.timeout(host, port))
         } catch (e: IOException) {
             return Result(false, message = ErrorText.network(e.message))
+        } catch (e: IllegalArgumentException) {   // e.g. a stray % in a typed address
+            return Result(false, message = ErrorText.BAD_URL)
         }
+    }
+
+    /** The login in the address. A "+" is a plain plus here (URLDecoder would make it a space). */
+    fun credentials(uri: URI): Pair<String, String> {
+        fun dec(s: String) = runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
+        return uri.rawUserInfo?.let { dec(it.substringBefore(':')) to dec(it.substringAfter(':', "")) } ?: ("" to "")
     }
 
     /** Plain TCP reachability check of host:port. */
     fun reachable(host: String, port: Int, timeoutMs: Int = 2500): Boolean = try {
         Socket().use { it.connect(InetSocketAddress(host, port), timeoutMs); true }
     } catch (_: Exception) { false }
+
+    private const val MAX_LINE = 8 * 1024
+    private const val MAX_BODY = 256 * 1024
 
     private class Resp(val status: Int, val headers: List<Pair<String, String>>, val body: String)
 
@@ -100,6 +110,7 @@ object RtspProbe {
             if (b < 0) { if (sb.isEmpty()) throw IOException("Connection closed by device"); break }
             if (b == '\n'.code) break
             if (b != '\r'.code) sb.append(b.toChar())
+            if (sb.length > MAX_LINE) throw IOException("The answer wasn't RTSP")
         }
         return sb.toString()
     }
@@ -113,10 +124,12 @@ object RtspProbe {
         while (true) {
             val l = readLine(inp)
             if (l.isEmpty()) break
+            if (headers.size >= 100) throw IOException("The answer wasn't RTSP")
             val i = l.indexOf(':')
             if (i > 0) headers += l.substring(0, i).trim() to l.substring(i + 1).trim()
         }
-        val len = headers.firstOrNull { it.first.equals("Content-Length", true) }?.second?.toIntOrNull() ?: 0
+        val len = headers.firstOrNull { it.first.equals("Content-Length", true) }?.second?.trim()?.toIntOrNull() ?: 0
+        if (len !in 0..MAX_BODY) throw IOException("The answer was too large")
         val body = ByteArray(len)
         var read = 0
         while (read < len) {
@@ -127,43 +140,52 @@ object RtspProbe {
         return Resp(status, headers, String(body, 0, read))
     }
 
+    /**
+     * The Authorization header for the best challenge offered. Newer recorders offer SHA-256 as well as MD5;
+     * MD5 is picked when it is there because every recorder's MD5 is known to work.
+     */
     fun buildAuth(challenges: List<String>, user: String, pass: String, method: String, uri: String): String? {
-        val digest = challenges.firstOrNull { it.startsWith("Digest", true) }
-        if (digest != null) {
-            val p = parseParams(digest.substringAfter(' '))
+        val digests = challenges.filter { it.trimStart().startsWith("Digest", true) }.map { parseParams(it.trimStart().substringAfter(' ')) }
+        fun algo(p: Map<String, String>) = p["algorithm"]?.uppercase() ?: "MD5"
+        val p = digests.firstOrNull { algo(it) == "MD5" } ?: digests.firstOrNull { algo(it) in setOf("SHA-256", "MD5-SESS", "SHA-256-SESS") }
+        if (p != null) {
+            val algorithm = algo(p)
+            val hash: (String) -> String = { hex(if (algorithm.startsWith("SHA-256")) "SHA-256" else "MD5", it) }
             val realm = p["realm"] ?: ""
             val nonce = p["nonce"] ?: ""
-            val ha1 = md5("$user:$realm:$pass")
-            val ha2 = md5("$method:$uri")
+            val cnonce = ByteArray(8).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+            val ha1 = hash("$user:$realm:$pass").let { if (algorithm.endsWith("-SESS")) hash("$it:$nonce:$cnonce") else it }
+            val ha2 = hash("$method:$uri")
             val qop = p["qop"]?.split(',')?.map { it.trim() }?.firstOrNull { it == "auth" }
-            return if (qop != null) {
-                val nc = "00000001"
-                val cnonce = md5(System.nanoTime().toString()).take(16)
-                val response = md5("$ha1:$nonce:$nc:$cnonce:$qop:$ha2")
-                "Digest username=\"$user\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", response=\"$response\", qop=$qop, nc=$nc, cnonce=\"$cnonce\"" +
-                    (p["opaque"]?.let { ", opaque=\"$it\"" } ?: "")
-            } else {
-                val response = md5("$ha1:$nonce:$ha2")
-                "Digest username=\"$user\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", response=\"$response\"" +
-                    (p["opaque"]?.let { ", opaque=\"$it\"" } ?: "")
-            }
+            val nc = "00000001"
+            val response = if (qop != null) hash("$ha1:$nonce:$nc:$cnonce:$qop:$ha2") else hash("$ha1:$nonce:$ha2")
+            return "Digest username=\"${quoted(user)}\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", response=\"$response\"" +
+                (if (p.containsKey("algorithm")) ", algorithm=${p["algorithm"]}" else "") +
+                (if (qop != null) ", qop=$qop, nc=$nc" else "") +
+                (if (qop != null || algorithm.endsWith("-SESS")) ", cnonce=\"$cnonce\"" else "") +
+                (p["opaque"]?.let { ", opaque=\"$it\"" } ?: "")
         }
-        if (challenges.any { it.startsWith("Basic", true) }) {
+        if (challenges.any { it.trimStart().startsWith("Basic", true) }) {
             return "Basic " + java.util.Base64.getEncoder().encodeToString("$user:$pass".toByteArray())
         }
         return null
     }
 
+    /** A quote or line break in a username must not end the header early. */
+    private fun quoted(s: String) = s.filter { it >= ' ' }.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    private fun hex(algorithm: String, s: String): String =
+        MessageDigest.getInstance(algorithm).digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
     fun parseParams(s: String): Map<String, String> {
         val out = mutableMapOf<String, String>()
-        Regex("""(\w+)\s*=\s*(?:"([^"]*)"|([^,\s]*))""").findAll(s).forEach {
+        Regex("""([\w-]+)\s*=\s*(?:"([^"]*)"|([^,\s]*))""").findAll(s).forEach {
             out[it.groupValues[1].lowercase()] = it.groupValues[2].ifEmpty { it.groupValues[3] }
         }
         return out
     }
 
-    fun md5(s: String): String =
-        MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+    fun md5(s: String): String = hex("MD5", s)
 
     fun codecFromSdp(sdp: String): String? {
         var inVideo = false

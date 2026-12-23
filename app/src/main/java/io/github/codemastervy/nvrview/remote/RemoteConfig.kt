@@ -13,6 +13,10 @@ import io.github.codemastervy.nvrview.model.Group
 import io.github.codemastervy.nvrview.model.LayoutPreset
 import io.github.codemastervy.nvrview.model.Nvr
 import io.github.codemastervy.nvrview.model.Settings
+import io.github.codemastervy.nvrview.model.StreamKind
+import io.github.codemastervy.nvrview.stream.UrlBuilder
+import io.github.codemastervy.nvrview.util.Safe
+import io.github.codemastervy.nvrview.util.limitedString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
@@ -31,16 +35,13 @@ import java.util.concurrent.TimeUnit
  * Passwords and tokens are never read from it; locally saved passwords are kept by NVR id.
  */
 object RemoteMerge {
-    /** Settings that must never be changed remotely. */
-    private val protectedSettings = setOf<String>()
-
     fun merge(local: AppConfig, remote: JsonObject): AppConfig {
         var cfg = local
         remote["nvrs"]?.let { el ->
             val incoming = AppJson.decodeFromJsonElement(ListSerializer(Nvr.serializer()), el)
             cfg = cfg.copy(nvrs = incoming.map { n ->
                 val match = local.nvrs.firstOrNull { it.id == n.id } ?: local.nvrs.firstOrNull { it.host == n.host && it.username == n.username }
-                n.copy(id = match?.id ?: n.id, passwordEnc = match?.passwordEnc ?: "")
+                n.copy(id = match?.id ?: n.id, passwordEnc = match?.passwordEnc?.takeIf { keepsPassword(match, n) } ?: "")
             })
             if (remote["cameras"] == null) {
                 // Keep existing cameras of NVRs that still exist and create missing channels.
@@ -50,17 +51,33 @@ object RemoteMerge {
         }
         remote["cameras"]?.let { el ->
             val incoming = AppJson.decodeFromJsonElement(ListSerializer(Camera.serializer()), el)
-            cfg = cfg.copy(cameras = incoming.mapIndexed { i, c -> if (c.order == 0 && i > 0) c.copy(order = i) else c })
+            cfg = cfg.copy(cameras = incoming.mapIndexed { i, c ->
+                val host = cfg.nvr(c.nvrId)?.host ?: ""
+                val mine = local.camera(c.id)
+                fun ok(uri: String?, was: String?) = uri?.takeIf { it.isBlank() || it == was || Safe.mayGetPassword(Safe.hostOf(it), host) }
+                c.copy(order = if (c.order == 0 && i > 0) i else c.order, onvifMainUri = ok(c.onvifMainUri, mine?.onvifMainUri), onvifSubUri = ok(c.onvifSubUri, mine?.onvifSubUri))
+            })
         }
         remote["groups"]?.let { cfg = cfg.copy(groups = AppJson.decodeFromJsonElement(ListSerializer(Group.serializer()), it)) }
         remote["layouts"]?.let { cfg = cfg.copy(layouts = AppJson.decodeFromJsonElement(ListSerializer(LayoutPreset.serializer()), it)) }
         remote["settings"]?.jsonObject?.let { patch ->
             val cur = AppJson.encodeToJsonElement(Settings.serializer(), cfg.settings).jsonObject
-            val merged = JsonObject(cur + patch.filterKeys { it !in protectedSettings })
+            val merged = JsonObject(cur + patch)
             cfg = cfg.copy(settings = AppJson.decodeFromJsonElement(Settings.serializer(), merged))
         }
         remote["motd"]?.let { cfg = cfg.copy(settings = cfg.settings.copy(motd = (it as? JsonPrimitive)?.contentOrNull ?: "")) }
-        return cfg
+        return cfg.cleaned().requireSafeIds()
+    }
+
+    /**
+     * The file can move a recorder to a new address at home, but it can't send the saved password somewhere
+     * else: for an outside address, the password has to be typed again on the TV.
+     */
+    private fun keepsPassword(old: Nvr, new: Nvr): Boolean {
+        if (!new.host.trim().equals(old.host.trim(), true) && !Safe.privateHost(new.host)) return false
+        return listOf(new.mainTemplate to old.mainTemplate, new.subTemplate to old.subTemplate).all { (t, was) ->
+            t == was || t.isBlank() || Safe.mayGetPassword(Safe.hostOf(UrlBuilder.render(t, new, "x", 1, StreamKind.MAIN)), new.host)
+        }
     }
 }
 
@@ -80,16 +97,18 @@ class RemoteConfig(private val app: NvrViewApp) {
     suspend fun sync(force: Boolean = false): String = withContext(Dispatchers.IO) {
         if (!app.config.current.settings.remoteConfigEnabled && !force) return@withContext "Remote setup file is switched off."
         val stamp = LogLine.fmt(System.currentTimeMillis()).substring(0, 16)
+        val address = url()
+        if (!Safe.webAddress(address)) return@withContext "$stamp: the setup file address must start with https:// (http:// only works inside your home network)".also { app.runtime.lastRemoteCheck = it }
         val result = try {
-            val req = Request.Builder().url(url()).header("User-Agent", "NVRView").header("Cache-Control", "no-cache")
-                .also { b -> app.updater.githubToken().takeIf { it.isNotEmpty() && url().contains("github") }?.let { b.header("Authorization", "Bearer $it") } }
+            val req = Request.Builder().url(address).header("User-Agent", "NVRView").header("Cache-Control", "no-cache")
+                .also { b -> app.updater.githubToken().takeIf { it.isNotEmpty() && Safe.isGitHub(address) }?.let { b.header("Authorization", "Bearer $it") } }
                 .build()
             http.newCall(req).execute().use { r ->
                 when {
                     r.code == 404 -> "no setup file published"
                     !r.isSuccessful -> "error ${r.code}"
                     else -> {
-                        val body = r.body.string()
+                        val body = r.body.limitedString()
                         val hash = MessageDigest.getInstance("SHA-256").digest(body.toByteArray()).joinToString("") { "%02x".format(it) }
                         if (!force && hash == app.runtime.appliedRemoteConfig) "no changes"
                         else {

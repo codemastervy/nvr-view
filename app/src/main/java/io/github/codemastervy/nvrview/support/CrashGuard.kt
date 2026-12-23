@@ -38,6 +38,7 @@ object CrashGuard {
 }
 
 /** Runs in its own process; reopens the main screen once the crashed process is gone. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class RecoveryActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

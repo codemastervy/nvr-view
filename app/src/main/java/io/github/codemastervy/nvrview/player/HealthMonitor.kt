@@ -45,7 +45,8 @@ class HealthMonitor(private val app: NvrViewApp) {
                     sem.withPermit {
                         if (streams.statusOf(cam.id) != null) return@withPermit streams.health.value[cam.id]?.online == true
                         val url = withContext(Dispatchers.Main) { streams.urlFor(cfg, cam, StreamKind.SUB) } ?: return@withPermit false
-                        val r = RtspProbe.describe(url, 3000)
+                        val nvr = cfg.nvr(cam.nvrId) ?: return@withPermit false
+                        val r = streams.logins.check(nvr.id, nvr.passwordEnc) { RtspProbe.describe(url, 3000) }
                         withContext(Dispatchers.Main) { streams.reportProbe(cam.id, r.ok, r.message, r.codec) }
                         r.ok
                     }

@@ -1,5 +1,7 @@
 package io.github.codemastervy.nvrview.update
 
+import kotlinx.coroutines.sync.Mutex
+import io.github.codemastervy.nvrview.util.limitedString
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -71,8 +73,21 @@ object Versions {
         return when {
             pa.isEmpty() && pb.isNotEmpty() -> 1
             pa.isNotEmpty() && pb.isEmpty() -> -1
-            else -> pa.compareTo(pb)
+            else -> suffix(pa, pb)
         }
+    }
+
+    /** "beta.10" is newer than "beta.2": number parts are compared as numbers. */
+    private fun suffix(a: String, b: String): Int {
+        val x = a.split('.', '-'); val y = b.split('.', '-')
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val p = x.getOrNull(i) ?: return -1
+            val q = y.getOrNull(i) ?: return 1
+            val m = p.toLongOrNull(); val n = q.toLongOrNull()
+            val c = if (m != null && n != null) m.compareTo(n) else p.compareTo(q)
+            if (c != 0) return c
+        }
+        return 0
     }
 
     fun isNewer(tag: String, installed: String = BuildConfig.VERSION_NAME.removeSuffix("-debug")) = compare(tag, installed) > 0
@@ -106,7 +121,7 @@ class Updater(private val app: NvrViewApp) {
         val result: UpdateState = try {
             val req = api(if (prerelease) "/repos/$owner/$name/releases?per_page=10" else "/repos/$owner/$name/releases/latest").build()
             http.newCall(req).execute().use { r ->
-                val body = r.body.string()
+                val body = r.body.limitedString(4 * 1024 * 1024)
                 when {
                     r.code == 404 -> UpdateState.Failed("No releases found for $owner/$name.")
                     (r.code == 403 || r.code == 429) && r.header("x-ratelimit-remaining") == "0" -> {
@@ -116,7 +131,8 @@ class Updater(private val app: NvrViewApp) {
                     !r.isSuccessful -> UpdateState.Failed("GitHub answered with error ${r.code}.")
                     else -> {
                         val json = Json.parseToJsonElement(body)
-                        val rel = if (json is JsonArray) json.map { it.jsonObject }.firstOrNull { it["draft"]?.jsonPrimitive?.boolean != true } else json.jsonObject
+                        val rel = if (json is JsonArray) json.map { it.jsonObject }.filter { it["draft"]?.jsonPrimitive?.boolean != true }
+                            .maxWithOrNull { a, b -> Versions.compare(a["tag_name"]?.jsonPrimitive?.contentOrNull ?: "0", b["tag_name"]?.jsonPrimitive?.contentOrNull ?: "0") } else json.jsonObject
                         if (rel == null) UpdateState.Failed("No releases found.") else {
                             val info = parse(rel)
                             when {
@@ -164,6 +180,7 @@ class Updater(private val app: NvrViewApp) {
 
     suspend fun download(info: ReleaseInfo): UpdateState = withContext(Dispatchers.IO) {
         val url = info.apkUrl ?: return@withContext UpdateState.Failed("No APK in this release.").also { _state.value = it }
+        if (!downloading.tryLock()) return@withContext _state.value   // the daily check and the button at once
         try {
             _state.value = UpdateState.Downloading(info, 0)
             val tmp = File(dir, "download.tmp")
@@ -175,18 +192,22 @@ class Updater(private val app: NvrViewApp) {
                         val buf = ByteArray(64 * 1024); var done = 0L; var n: Int
                         while (input.read(buf).also { n = it } >= 0) {
                             out.write(buf, 0, n); done += n
-                            if (total > 0) _state.value = UpdateState.Downloading(info, (done * 100 / total).toInt())
+                            if (done > MAX_APK) throw IOException("The download is far too large")
+                            if (total > 0) _state.value = UpdateState.Downloading(info, (done * 100 / total).toInt().coerceIn(0, 100))
                         }
                     }
                 }
             }
             verify(tmp)?.let { tmp.delete(); return@withContext UpdateState.Failed(it).also { s -> _state.value = s } }
-            tmp.renameTo(apkFile)
+            apkFile.delete()
+            if (!tmp.renameTo(apkFile)) throw IOException("Couldn't save the download")
             AppLog.i("Update", "Downloaded ${info.tag} (${apkFile.length() / 1024} KB)")
             UpdateState.Ready(info, apkFile).also { _state.value = it }
         } catch (e: Exception) {
             AppLog.e("Update", "Download failed", e)
             UpdateState.Failed("Download failed. Check the internet connection and try again.").also { _state.value = it }
+        } finally {
+            downloading.unlock()
         }
     }
 
@@ -216,16 +237,19 @@ class Updater(private val app: NvrViewApp) {
             }
             return "Allow \"Install unknown apps\" for Cameras, then press Update again."
         }
-        app.backups.take("before update ${ready.info.tag}", "before-update")
+        runCatching { app.backups.take("before update ${ready.info.tag}", "before-update") }.onFailure { AppLog.e("Backup", "Couldn't save a backup before the update", it) }
         val uri = FileProvider.getUriForFile(activity, activity.packageName + ".files", ready.file)
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching { activity.startActivity(intent); null }.getOrElse { "This TV couldn't open the installer." }
     }
 
+    private val downloading = Mutex()
+
     fun clearState() { _state.value = UpdateState.Idle }
 
     companion object {
+        private const val MAX_APK = 200L * 1024 * 1024
         fun shouldCheckNow(ctx: Context, last: Long) = System.currentTimeMillis() - last > 20 * 3600_000L
     }
 }

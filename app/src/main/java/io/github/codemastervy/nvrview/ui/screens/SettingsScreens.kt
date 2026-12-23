@@ -65,6 +65,7 @@ fun HelpScreen(nav: Nav) {
     val app = NvrViewApp.instance
     SettingsPage("Help") {
         item { RowItem("Status and support", "Is everything working? Send logs to your helper") { nav.go(Route.Support) } }
+        item { RowItem("Dropouts", "When each camera went off and came back") { nav.go(Route.Outages) } }
         item { RowItem("Updates", app.runtime.lastUpdateResult) { nav.go(Route.Updates) } }
         item { RowItem("Backups", "Undo changes: restore an earlier setup") { nav.go(Route.Backups) } }
         section("For your helper")
@@ -97,6 +98,12 @@ fun DisplayScreen() {
         item { ToggleItem("Camera names", null, s.showNames) { v -> set { it.copy(showNames = v) } } }
         item { ToggleItem("Network info on each camera", "Resolution, codec, frame rate, bitrate", s.showStats) { v -> set { it.copy(showStats = v) } } }
         item { ToggleItem("Status banner", "\"All cameras online\" / which camera is offline", s.showStatusBanner) { v -> set { it.copy(showStatusBanner = v) } } }
+        section("Night")
+        item { NumberItem("Dim the screen at night", "For a TV that stays on in a bedroom or hallway", s.nightDim, 0..90, 10, { if (it == 0) "Off" else "$it% darker" }) { v -> set { it.copy(nightDim = v) } } }
+        if (s.nightDim > 0) {
+            item { NumberItem("From", null, s.nightFrom, 0..23, 1, ::hourLabel) { v -> set { it.copy(nightFrom = v) } } }
+            item { NumberItem("Until", null, s.nightTo, 0..23, 1, ::hourLabel) { v -> set { it.copy(nightTo = v) } } }
+        }
         section("Performance")
         item { NumberItem("Most cameras playing at once", "Lower this if the TV struggles. Others show a still picture.", s.decoderCap, 1..16) { v -> set { it.copy(decoderCap = v) }; app.streams.restartAll() } }
     }
@@ -259,5 +266,25 @@ fun LayoutEditScreen(nav: Nav, id: String?) {
                 }
             }
         }
+    }
+}
+
+private fun hourLabel(h: Int) = "%02d:00".format(h)
+
+/** "It keeps going off at night": when cameras dropped out, how long for and why. */
+@UnstableApi
+@Composable
+fun OutagesScreen() {
+    val outages = NvrViewApp.instance.streams.outages
+    val list by outages.list.collectAsState()
+    SettingsPage("Dropouts", "Times a camera was off for a minute or more while this app was open.") {
+        if (list.isEmpty()) item { InfoText("None recorded.") }
+        list.forEach { o ->
+            item(key = o.cameraId + o.start) {
+                RowItem(o.name, "${timeOf(o.start)} · ${o.reason}", if (o.end > 0) io.github.codemastervy.nvrview.data.Outages.length(o.end - o.start) else "Still off",
+                    valueColor = if (o.end > 0) Palette.textDim else Palette.bad) {}
+            }
+        }
+        if (list.isNotEmpty()) item { RowItem("Clear this list", null) { outages.clear() } }
     }
 }

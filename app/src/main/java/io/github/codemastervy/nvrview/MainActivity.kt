@@ -1,5 +1,6 @@
 package io.github.codemastervy.nvrview
 
+import androidx.compose.runtime.remember
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -89,7 +90,7 @@ class MainActivity : ComponentActivity() {
     private fun onFreshOpen() {
         val rt = app.runtime
         rt.openCount = rt.openCount + 1
-        if (rt.openCount % 15 == 0) app.backups.take("auto — ${rt.openCount} opens", "auto")
+        if (rt.openCount % 15 == 0) runCatching { app.backups.take("auto, ${rt.openCount} opens", "auto") }.onFailure { AppLog.e("Backup", "Couldn't save a backup", it) }
         if (intent?.getBooleanExtra("recovered", false) == true) AppLog.w("App", "Reopened after a crash")
         if (app.config.current.nvrs.isEmpty() && app.config.current.cameras.isEmpty()) nav.go(Route.Onboarding)
         lifecycleScope.launch {
@@ -115,6 +116,16 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun NightDim(s: io.github.codemastervy.nvrview.model.Settings) {
+        if (s.nightDim <= 0) return
+        fun hour() = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        var hour by remember { mutableStateOf(hour()) }
+        androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { hour = hour(); kotlinx.coroutines.delay(30_000) } }
+        // No click or focus handling, so the remote and touch go straight through.
+        if (s.isNight(hour)) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = s.nightDim / 100f)))
+    }
+
+    @Composable
     private fun Root() {
         BackHandler { if (!nav.back()) finish() }
         val cfg by app.config.config.collectAsState()
@@ -125,6 +136,7 @@ class MainActivity : ComponentActivity() {
                 Route.Settings -> SettingsScreen(nav)
                 Route.CameraMenu -> CameraMenuScreen(nav)
                 Route.Help -> HelpScreen(nav)
+                Route.Outages -> io.github.codemastervy.nvrview.ui.screens.OutagesScreen()
                 Route.NvrList -> NvrListScreen(nav)
                 is Route.NvrEdit -> NvrEditScreen(nav, r.id)
                 Route.QuickAdd -> QuickAddScreen(nav)
@@ -142,6 +154,8 @@ class MainActivity : ComponentActivity() {
                 Route.Onboarding -> OnboardingScreen(nav)
                 Route.Admin -> AdminScreen()
             }
+            // Only over the pictures: menus stay readable at night.
+            if (nav.top == Route.Home || nav.top is Route.Fullscreen) NightDim(cfg.settings)
             if (localNetworkDenied) io.github.codemastervy.nvrview.ui.ConfirmDialog(
                 "Cameras needs permission",
                 "To show your cameras, allow \"access local network devices\" for Cameras. Without it the TV can't reach the recorder.",

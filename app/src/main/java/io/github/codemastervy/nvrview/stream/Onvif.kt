@@ -1,5 +1,6 @@
 package io.github.codemastervy.nvrview.stream
 
+import io.github.codemastervy.nvrview.util.limitedString
 import io.github.codemastervy.nvrview.data.AppLog
 import io.github.codemastervy.nvrview.data.NvrOps
 import io.github.codemastervy.nvrview.model.AppConfig
@@ -84,7 +85,7 @@ class OnvifClient(
     }
 
     fun streamUri(mediaUrl: String, profileToken: String): String {
-        val body = """<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>$profileToken</trt:ProfileToken></trt:GetStreamUri>"""
+        val body = """<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>${xmlEscape(profileToken)}</trt:ProfileToken></trt:GetStreamUri>"""
         val doc = post(mediaUrl, body)
         val uri = doc.first("MediaUri")?.first("Uri")?.textContent?.trim()
             ?: throw OnvifException("The recorder didn't return a stream address.", "no Uri in GetStreamUriResponse")
@@ -129,12 +130,12 @@ class OnvifClient(
             resp = http.newCall(req).execute()
         }
         resp.use { r ->
-            val text = r.body.string()
+            val text = r.body.limitedString()
             if (r.code == 401) throw OnvifException(ErrorText.AUTH, "HTTP 401")
             val doc = parse(text)
             doc.documentElement.first("Fault")?.let { f ->
                 val reason = f.textContent.replace(Regex("\\s+"), " ").trim()
-                if (reason.contains("NotAuthorized", true) || reason.contains("auth", true) || reason.contains("Sender not Authorized", true))
+                if (AUTH_FAULT.containsMatchIn(reason))
                     throw OnvifException(ErrorText.AUTH, "SOAP fault: $reason")
                 throw OnvifException("The recorder refused the ONVIF request.", "SOAP fault: $reason")
             }
@@ -144,6 +145,9 @@ class OnvifClient(
     }
 
     companion object {
+        // Not simply "auth": a fault that mentions an author or "authority" isn't about the password.
+        private val AUTH_FAULT = Regex("not\\s*authori[sz]ed|unauthori[sz]ed|authenticat|failedauth|invalid\\s+(username|password|security)", RegexOption.IGNORE_CASE)
+
         val defaultHttp: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(4, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
 
@@ -155,8 +159,12 @@ class OnvifClient(
 
         fun xmlEscape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-        fun parse(text: String): org.w3c.dom.Document = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-            .newDocumentBuilder().parse(text.byteInputStream())
+        /** ONVIF answers never carry a DOCTYPE; one can only be there to pull in files or blow up in memory. */
+        fun parse(text: String): org.w3c.dom.Document {
+            if (text.contains("<!DOCTYPE", true) || text.contains("<!ENTITY", true)) throw org.xml.sax.SAXException("DOCTYPE not allowed")
+            return DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true; isExpandEntityReferences = false }
+                .newDocumentBuilder().parse(text.byteInputStream())
+        }
     }
 }
 

@@ -8,6 +8,7 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 /** Plain-English messages shown to the viewer. Technical detail goes to the diagnostics log only. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object ErrorText {
     const val AUTH = "Wrong username or password for the recorder."
     const val BAD_URL = "The camera address isn't valid. Check the NVR's IP address."

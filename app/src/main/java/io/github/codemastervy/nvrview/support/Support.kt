@@ -1,5 +1,11 @@
 package io.github.codemastervy.nvrview.support
 
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
+import io.github.codemastervy.nvrview.util.limitedString
+import io.github.codemastervy.nvrview.util.Safe
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -57,7 +63,7 @@ object LogUploader {
             runCatching {
                 http.newCall(app.updater.api("/gists").post(body.toRequestBody(jsonType)).build()).execute().use { r ->
                     if (r.isSuccessful) {
-                        val url = io.github.codemastervy.nvrview.data.AppJson.parseToJsonElement(r.body.string()).jsonObject["html_url"]?.jsonPrimitive?.content ?: "gist"
+                        val url = io.github.codemastervy.nvrview.data.AppJson.parseToJsonElement(r.body.limitedString()).jsonObject["html_url"]?.jsonPrimitive?.content ?: "gist"
                         app.runtime.lastLogsUpload = url
                         AppLog.i("Support", "Logs uploaded to a secret gist")
                         return@withContext Result.Uploaded("Sent. Your helper can see them now.")
@@ -65,7 +71,7 @@ object LogUploader {
                 }
             }.onFailure { AppLog.e("Support", "Gist upload failed", it) }
         }
-        if (s.heartbeatUrl.isNotBlank()) {
+        if (Safe.webAddress(s.heartbeatUrl)) {
             runCatching {
                 val body = buildJsonObject { put("type", "logs"); put("device", s.deviceName); put("report", report) }.toString()
                 http.newCall(Request.Builder().url(s.heartbeatUrl).post(body.toRequestBody(jsonType)).build()).execute().use { r ->
@@ -97,10 +103,16 @@ object Heartbeat {
         val cfg = app.config.current
         val s = cfg.settings
         val cams = cfg.visibleCameras()
+        val sem = Semaphore(4)
         val results = cams.map { c ->
-            val url = withContext(Dispatchers.Main) { app.streams.urlFor(cfg, c, StreamKind.SUB) }
-            c to (url?.let { RtspProbe.describe(it, 3000) })
-        }
+            async {
+                sem.withPermit {
+                    val nvr = cfg.nvr(c.nvrId)
+                    val url = withContext(Dispatchers.Main) { app.streams.urlFor(cfg, c, StreamKind.SUB) }
+                    c to if (url == null || nvr == null) null else app.streams.logins.check(nvr.id, nvr.passwordEnc) { RtspProbe.describe(url, 3000) }
+                }
+            }
+        }.awaitAll()
         val doc = buildJsonObject {
             put("device", s.deviceName)
             put("time", LogLine.fmt(System.currentTimeMillis()))
@@ -120,8 +132,9 @@ object Heartbeat {
                 s.heartbeatGistId.isNotBlank() && token.isNotEmpty() -> {
                     val file = "heartbeat-${s.deviceName.replace(Regex("[^A-Za-z0-9]+"), "-").lowercase()}.json"
                     val body = buildJsonObject { putJsonObject("files") { putJsonObject(file) { put("content", doc.toString()) } } }.toString()
-                    http.newCall(app.updater.api("/gists/${s.heartbeatGistId}").patch(body.toRequestBody("application/json".toMediaType())).build()).execute().use { "gist HTTP ${it.code}" }
+                    http.newCall(app.updater.api("/gists/${s.heartbeatGistId.filter { it.isLetterOrDigit() }}").patch(body.toRequestBody("application/json".toMediaType())).build()).execute().use { "gist HTTP ${it.code}" }
                 }
+                s.heartbeatUrl.isNotBlank() && !Safe.webAddress(s.heartbeatUrl) -> "the webhook address must start with https://"
                 s.heartbeatUrl.isNotBlank() ->
                     http.newCall(Request.Builder().url(s.heartbeatUrl).post(doc.toString().toRequestBody("application/json".toMediaType())).build()).execute().use { "HTTP ${it.code}" }
                 else -> "no destination set"
@@ -159,11 +172,14 @@ object Schedules {
         val constraints = androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
         wm.enqueueUniquePeriodicWork("daily", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<DailyWorker>(24, TimeUnit.HOURS).setConstraints(constraints).setInitialDelay(6, TimeUnit.HOURS).build())
+        // Older versions made one job per interval, and an interval typed on the phone was never cancelled.
+        if (!app.runtime.oldHeartbeatsCleared) {
+            (listOf(15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440) + app.config.current.settings.heartbeatMinutes).forEach { wm.cancelUniqueWork("heartbeat-$it") }
+            app.runtime.oldHeartbeatsCleared = true
+        }
         val s = app.config.current.settings
-        if (s.heartbeatEnabled) {
-            wm.enqueueUniquePeriodicWork("heartbeat-${s.heartbeatMinutes}", ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<HeartbeatWorker>(s.heartbeatMinutes.coerceAtLeast(15).toLong(), TimeUnit.MINUTES).setConstraints(constraints).build())
-            listOf(15, 30, 60, 120, 240, 720, 1440).filter { it != s.heartbeatMinutes }.forEach { wm.cancelUniqueWork("heartbeat-$it") }
-        } else listOf(15, 30, 60, 120, 240, 720, 1440).forEach { wm.cancelUniqueWork("heartbeat-$it") }
+        if (s.heartbeatEnabled) wm.enqueueUniquePeriodicWork("heartbeat", ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<HeartbeatWorker>(s.heartbeatMinutes.coerceAtLeast(15).toLong(), TimeUnit.MINUTES).setConstraints(constraints).build())
+        else wm.cancelUniqueWork("heartbeat")
     }
 }

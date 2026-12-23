@@ -13,7 +13,7 @@ object NvrOps {
             newPassword == null -> cfg.nvr(nvr.id)?.passwordEnc ?: nvr.passwordEnc
             else -> SecretBox.encrypt(newPassword)
         }
-        val saved = nvr.copy(passwordEnc = enc, channels = nvr.channels.coerceIn(1, 128))
+        val saved = nvr.copy(host = nvr.host.trim(), passwordEnc = enc, channels = nvr.channels.coerceIn(1, 128))
         val nvrs = if (cfg.nvr(nvr.id) != null) cfg.nvrs.map { if (it.id == nvr.id) saved else it } else cfg.nvrs + saved
         return syncCameras(cfg.copy(nvrs = nvrs), saved)
     }
