@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.InputStream
@@ -30,7 +29,7 @@ private object ConfigSerializer : Serializer<AppConfig> {
     override val defaultValue = AppConfig()
     override suspend fun readFrom(input: InputStream): AppConfig = try {
         AppJson.decodeFromString(AppConfig.serializer(), input.readBytes().decodeToString())
-    } catch (e: SerializationException) {
+    } catch (e: IllegalArgumentException) {   // SerializationException is one of these
         throw CorruptionException("config unreadable", e)
     }
 
@@ -40,12 +39,22 @@ private object ConfigSerializer : Serializer<AppConfig> {
 }
 
 /** All user configuration (NVRs, cameras, groups, layouts, settings) as one DataStore document. */
-class ConfigStore(context: Context, scope: CoroutineScope) {
+class ConfigStore(context: Context, scope: CoroutineScope, private val recover: () -> AppConfig? = { null }) {
+    /** True when the saved setup was damaged and the newest backup (or an empty setup) was used instead. */
+    var recovered = false; private set
+
+    private fun file(context: Context) = File(context.filesDir, "datastore/config.json")
+
     private val store: DataStore<AppConfig> = DataStoreFactory.create(
         serializer = ConfigSerializer,
-        corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { AppConfig() },
+        corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
+            recovered = true
+            // Keep the damaged file for a look later; the newest backup is far better than starting again.
+            runCatching { file(context).copyTo(File(context.filesDir, "config-damaged.json"), overwrite = true) }
+            runCatching { recover() }.getOrNull() ?: AppConfig()
+        },
         scope = scope,
-        produceFile = { File(context.filesDir, "datastore/config.json") },
+        produceFile = { file(context) },
     )
 
     private val state = MutableStateFlow(runBlocking { store.data.first() })
@@ -59,7 +68,7 @@ class ConfigStore(context: Context, scope: CoroutineScope) {
 
     /** Writes the change and publishes it immediately (callers read [current] right after). */
     suspend fun update(transform: (AppConfig) -> AppConfig): AppConfig =
-        store.updateData(transform).also { state.value = it }
+        store.updateData { transform(it).cleaned() }.also { state.value = it }
 
     suspend fun replace(cfg: AppConfig) = update { cfg }
 }
@@ -92,6 +101,9 @@ class RuntimeState(context: Context) {
     var lastLogsUpload: String
         get() = p.getString("lastLogsUpload", "")!!
         set(v) = p.edit().putString("lastLogsUpload", v).apply()
+    var oldHeartbeatsCleared: Boolean
+        get() = p.getBoolean("oldHeartbeatsCleared", false)
+        set(v) = p.edit().putBoolean("oldHeartbeatsCleared", v).apply()
     var lastLaunchedVersion: Int
         get() = p.getInt("lastLaunchedVersion", 0)
         set(v) = p.edit().putInt("lastLaunchedVersion", v).apply()

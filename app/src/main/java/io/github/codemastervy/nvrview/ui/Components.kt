@@ -153,8 +153,9 @@ fun SettingsPage(
     if (focusFirst) LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
 }
 
-fun LazyListScope.section(title: String) {
-    item(key = "section-$title") {
+/** Give a [key] when the title is a name somebody typed: two the same would crash the list. */
+fun LazyListScope.section(title: String, key: String = title) {
+    item(key = "section-$key") {
         Text(title.uppercase(), fontSize = 14.sp, color = Palette.accent, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(top = 14.dp, bottom = 2.dp, start = 4.dp))
     }

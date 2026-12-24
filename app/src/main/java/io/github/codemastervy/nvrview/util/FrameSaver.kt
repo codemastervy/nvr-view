@@ -25,7 +25,12 @@ object FrameSaver {
         val safe = cameraName.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(40)
         val name = "${safe}_$stamp.jpg"
         val latest = latestFile(ctx).apply { parentFile?.mkdirs() }
-        FileOutputStream(latest).use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        try {
+            FileOutputStream(latest).use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        } catch (e: java.io.IOException) {
+            AppLog.e("Snapshot", "Couldn't write the picture", e)
+            return "Couldn't save the picture. The TV's storage may be full."
+        }
         return try {
             if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {

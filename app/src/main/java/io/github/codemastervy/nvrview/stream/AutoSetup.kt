@@ -1,5 +1,6 @@
 package io.github.codemastervy.nvrview.stream
 
+import io.github.codemastervy.nvrview.util.Safe
 import io.github.codemastervy.nvrview.data.AppLog
 import io.github.codemastervy.nvrview.data.NvrOps
 import io.github.codemastervy.nvrview.model.AppConfig
@@ -67,7 +68,7 @@ object AutoSetup {
 
     /** Recorders and cameras on the TV's own network: anything answering on the RTSP port. */
     suspend fun scan(): List<Found> = coroutineScope {
-        val prefixes = localPrefixes()
+        val prefixes = localPrefixes().distinct()
         val hosts = prefixes.flatMap { (base, self) -> (1..254).map { "$base.$it" }.filter { it != self } }.distinct()
         hosts.chunked(64).flatMap { batch ->
             batch.map { ip -> async(Dispatchers.IO) { if (open(ip, 554, 350)) ip else null } }.awaitAll().filterNotNull()
@@ -161,7 +162,8 @@ object AutoSetup {
                 AppLog.i(TAG, "ONVIF on $port failed: ${Onvif.plainError(it)}")
                 if (it is OnvifException && it.plain.contains("password", true)) onvifAuthFailed = true
             }
-            if (channels.values.any { it.mainUri != null }) break
+            // The same password on the next port would only bring a lockout closer.
+            if (onvifAuthFailed || channels.values.any { it.mainUri != null }) break
         }
 
         // 4. Known RTSP address formats. Needed when ONVIF is off, and to have a fallback template either way.
@@ -222,7 +224,10 @@ object AutoSetup {
 
     /** Writes the result into the config: recorder, password, one camera per channel, names, hidden empty channels. */
     fun apply(cfg: AppConfig, o: Outcome, password: String): AppConfig {
-        val nvr = o.nvr ?: return cfg
+        // Running it again while a camera is unplugged must not drop that camera (and its name, room and order).
+        val before = cfg.cameras.filter { it.nvrId == o.nvr?.id }
+        val nvr = o.nvr?.let { it.copy(channels = maxOf(it.channels, before.maxOfOrNull { c -> c.channel } ?: 0)) } ?: return cfg
+        val known = before.map { it.id }.toSet()
         var c = NvrOps.saveNvr(cfg, nvr, password)
         c = c.copy(cameras = c.cameras.map { cam ->
             if (cam.nvrId != nvr.id) cam else {
@@ -230,7 +235,7 @@ object AutoSetup {
                 val defaultName = cam.name == "${nvr.name} ${cam.channel}" || cam.name == nvr.name
                 cam.copy(
                     name = if (defaultName && !info.name.isNullOrBlank()) info.name else cam.name,
-                    hidden = if (!info.online) true else cam.hidden,
+                    hidden = if (!info.online && cam.id !in known) true else cam.hidden,
                     onvifMainUri = info.mainUri ?: cam.onvifMainUri,
                     onvifSubUri = info.subUri ?: cam.onvifSubUri,
                 )
@@ -297,7 +302,7 @@ object AutoSetup {
 
     /** Logs in with a POST body (the password never goes in a URL), reads device info and channel status, logs out. */
     private fun reolinkInfo(host: String, openPorts: Set<Int>, user: String, password: String): Reolink? {
-        val bases = buildList { if (80 in openPorts) add("http://$host"); if (443 in openPorts) add("https://$host") }
+        val bases = buildList { if (443 in openPorts) add("https://$host"); if (80 in openPorts) add("http://$host") }   // encrypted first
         for (base in bases) {
             val login = buildJsonArray {
                 add(buildJsonObject {
@@ -381,7 +386,7 @@ object AutoSetup {
         c.outputStream.use { it.write(body.toByteArray()) }
         try {
             if (c.responseCode != 200) error("HTTP ${c.responseCode}")
-            return c.inputStream.bufferedReader().use { it.readText() }
+            return c.inputStream.use { Safe.read(it, 1024 * 1024) }.decodeToString()
         } finally { c.disconnect() }
     }
 }

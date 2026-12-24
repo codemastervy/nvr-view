@@ -45,7 +45,7 @@ fun DiagnosticsScreen(nav: Nav, cameraId: String?) {
     suspend fun probe(id: String, kind: StreamKind) {
         val cam = cfg.camera(id) ?: return
         val url = app.streams.urlFor(cfg, cam, kind) ?: return
-        probes["$id/$kind"] = withContext(Dispatchers.IO) { RtspProbe.describe(url) }
+        probes["$id/$kind"] = withContext(Dispatchers.IO) { val nvr = cfg.nvr(cam.nvrId)!!; app.streams.logins.check(nvr.id, nvr.passwordEnc) { RtspProbe.describe(url) } }
     }
     LaunchedEffect(cameraId) { if (cameraId != null) { probe(cameraId, StreamKind.MAIN); probe(cameraId, StreamKind.SUB) } }
 
@@ -60,12 +60,12 @@ fun DiagnosticsScreen(nav: Nav, cameraId: String?) {
         item { RowItem("Check every camera now", "Tries main and sub stream of each camera below") { scope.launch { cams.forEach { probe(it.id, StreamKind.SUB); probe(it.id, StreamKind.MAIN) } } } }
         cams.forEach { cam ->
             val nvr = cfg.nvr(cam.nvrId)
-            section(cam.name + (nvr?.let { " — ${it.name}, channel ${cam.channel}" } ?: ""))
+            section(cam.name + (nvr?.let { " — ${it.name}, channel ${cam.channel}" } ?: ""), key = cam.id)
             for (kind in StreamKind.entries) {
                 item(key = "${cam.id}/$kind") {
                     val url = app.streams.urlFor(cfg, cam, kind)
                     val p = probes["${cam.id}/$kind"]
-                    val live = app.streams.allEntries().firstOrNull { it.cameraId == cam.id && it.kind == kind }?.status?.value
+                    val live = app.streams.allEntries().firstOrNull { it.cameraId == cam.id && it.kind == kind }?.status?.collectAsState()?.value
                     RowItem(
                         "${kind.name.lowercase()} stream: " + (p?.let { if (it.ok) "OK" else "FAILED" } ?: "not checked"),
                         buildString {

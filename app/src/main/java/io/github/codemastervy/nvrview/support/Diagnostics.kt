@@ -1,5 +1,6 @@
 package io.github.codemastervy.nvrview.support
 
+import io.github.codemastervy.nvrview.data.Outages
 import android.os.Build
 import androidx.media3.common.util.UnstableApi
 import io.github.codemastervy.nvrview.BuildConfig
@@ -47,6 +48,11 @@ object Diagnostics {
                         Mask.text(sdp).trim().lines().forEach { appendLine("      $it") }
                     }
                 }
+            }
+            appendLine()
+            appendLine("== Times a camera dropped out (while the app was open) ==")
+            app.streams.outages.list.value.forEach { o ->
+                appendLine("${o.name}: ${LogLine.fmt(o.start)}, " + (if (o.end > 0) Outages.length(o.end - o.start) else "still offline") + " (${o.reason})")
             }
             appendLine()
             appendLine("== Recent errors ==")

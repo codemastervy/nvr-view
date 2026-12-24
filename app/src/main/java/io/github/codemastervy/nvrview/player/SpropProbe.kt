@@ -7,7 +7,6 @@ import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
-import java.net.URLDecoder
 
 /**
  * Reads a stream's codec setup data (H.264 SPS/PPS, H.265 VPS/SPS/PPS) from the video itself, for recorders
@@ -15,6 +14,7 @@ import java.net.URLDecoder
  */
 object SpropProbe {
     private const val TAG = "Sprop"
+    private const val MAX_NAL = 64 * 1024   // setup data is a few hundred bytes; picture data isn't kept
 
     /** The video section of [sdp] lacks setup data Media3 needs. */
     fun needed(sdp: String?): Boolean = sdp != null && SdpFixer.fix(sdp, stripAudio = true, params = null).needsParams
@@ -23,9 +23,7 @@ object SpropProbe {
         val u = URI(url)
         val host = u.host ?: return null
         val port = if (u.port > 0) u.port else 554
-        val (user, pass) = u.rawUserInfo?.let {
-            URLDecoder.decode(it.substringBefore(':'), "UTF-8") to URLDecoder.decode(it.substringAfter(':', ""), "UTF-8")
-        } ?: ("" to "")
+        val (user, pass) = RtspProbe.credentials(u)
         val base = url.replaceFirst(Regex("""^rtsp://[^@/]*@""", RegexOption.IGNORE_CASE), "rtsp://")
         Socket().use { s ->
             s.connect(InetSocketAddress(host, port), 3000)
@@ -44,7 +42,7 @@ object SpropProbe {
             val control = video.firstOrNull { it.startsWith("a=control:") }?.removePrefix("a=control:")?.trim() ?: "*"
             val contentBase = d.header("Content-Base") ?: d.header("Content-Location") ?: base
             val trackUrl = when {
-                control.startsWith("rtsp://", true) -> control
+                control.startsWith("rtsp://", true) && URI(control).host.equals(host, true) -> control
                 control == "*" -> contentBase
                 else -> contentBase.trimEnd('/') + "/" + control
             }
@@ -163,7 +161,7 @@ object SpropProbe {
                 28 -> if (p.size > 2) {
                     val start = (p[1].toInt() and 0x80) != 0; val endBit = (p[1].toInt() and 0x40) != 0
                     if (start) fu = ByteArrayOutputStream().apply { write((p[0].toInt() and 0xE0) or (p[1].toInt() and 0x1F)) }
-                    fu?.write(p, 2, p.size - 2)
+                    fu?.takeIf { it.size() < MAX_NAL }?.write(p, 2, p.size - 2)
                     if (endBit) { fu?.toByteArray()?.let { nal(it) }; fu = null }
                 }
                 else -> if (t in 1..23) nal(p)
@@ -178,7 +176,7 @@ object SpropProbe {
                     val start = (p[2].toInt() and 0x80) != 0; val endBit = (p[2].toInt() and 0x40) != 0
                     val type = p[2].toInt() and 0x3F
                     if (start) fu = ByteArrayOutputStream().apply { write((p[0].toInt() and 0x81) or (type shl 1)); write(p[1].toInt()) }
-                    fu?.write(p, 3, p.size - 3)
+                    fu?.takeIf { it.size() < MAX_NAL }?.write(p, 3, p.size - 3)
                     if (endBit) { fu?.toByteArray()?.let { nal(it) }; fu = null }
                 }
                 else -> nal(p)

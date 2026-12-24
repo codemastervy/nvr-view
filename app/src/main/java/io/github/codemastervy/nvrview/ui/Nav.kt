@@ -24,6 +24,7 @@ sealed interface Route {
     data object Admin : Route
     data object CameraMenu : Route
     data object Help : Route
+    data object Outages : Route
 }
 
 class Nav(start: Route = Route.Home) {

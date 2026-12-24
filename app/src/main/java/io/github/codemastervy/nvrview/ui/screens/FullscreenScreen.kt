@@ -79,7 +79,8 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
     fun step(d: Int) { index = (index + d + list.size) % list.size; controls = false }
     fun resetZoom() { zoom = 1f; panX = 0f; panY = 0f }
 
-    LaunchedEffect(tour, list.size, s.tourSeconds) {
+    // Counting starts again on every camera, so stepping by hand never gets cut short.
+    LaunchedEffect(tour, list.size, s.tourSeconds, index) {
         if (!tour || list.size <= 1) return@LaunchedEffect
         while (true) { delay(s.tourSeconds.coerceAtLeast(5) * 1000L); if (!controls && zoom == 1f) index = (index + 1) % list.size }
     }
@@ -109,7 +110,10 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
                     Key.MediaRewind, Key.Minus, Key.NumPadSubtract -> { zoom = (zoom - 0.5f).coerceAtLeast(1f); if (zoom == 1f) resetZoom(); true }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Menu -> { controls = true; true }
                     Key.MediaPlayPause -> { session.tour = !tour; true }
-                    else -> false
+                    else -> {
+                        val n = digit(ev.key)
+                        if (n != null && n <= list.size) { index = n - 1; true } else false
+                    }
                 }
             }
             .focusRequester(rootFocus).focusable()
@@ -158,7 +162,7 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
             Column(Modifier.align(Alignment.TopEnd).padding(20.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
                 horizontalAlignment = Alignment.End) {
                 Clock(size = 20)
-                Text(java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date()), fontSize = 12.sp, color = Palette.textDim)
+                Clock(size = 12, pattern = "EEE d MMM", color = Palette.textDim)
             }
         }
         if (zoom > 1f && !controls) {
@@ -170,4 +174,12 @@ fun FullscreenScreen(nav: Nav, startId: String, ids: List<String>, session: Home
         }
     }
     LaunchedEffect(controls, cam.id) { if (!controls) runCatching { rootFocus.requestFocus() } }
+}
+
+/** Number keys: 1 is the first camera. */
+internal fun digit(k: Key): Int? = when (k) {
+    Key.One, Key.NumPad1 -> 1; Key.Two, Key.NumPad2 -> 2; Key.Three, Key.NumPad3 -> 3
+    Key.Four, Key.NumPad4 -> 4; Key.Five, Key.NumPad5 -> 5; Key.Six, Key.NumPad6 -> 6
+    Key.Seven, Key.NumPad7 -> 7; Key.Eight, Key.NumPad8 -> 8; Key.Nine, Key.NumPad9 -> 9
+    else -> null
 }

@@ -36,7 +36,8 @@ class NvrViewApp : Application() {
         AppLog.init(filesDir)
         runtime = RuntimeState(this)
         CrashGuard.install(this, runtime)
-        config = ConfigStore(this, scope)
+        config = ConfigStore(this, scope, recover = { Backups.newestConfig(File(filesDir, "backups")) })
+        if (config.recovered) AppLog.e("App", "The saved setup was damaged; went back to the newest backup")
         streams = StreamManager(this, config)
         backups = Backups(File(filesDir, "backups"), config).apply { limit = config.current.settings.snapshotLimit }
         updater = Updater(this)

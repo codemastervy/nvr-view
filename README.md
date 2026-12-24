@@ -8,7 +8,8 @@ The launcher label is **Cameras**. It works with Reolink, Provision-ISR, Hikvisi
 - Click a camera to open it full screen. In full screen, Left/Right switch cameras and Back returns to the overview. OK shows a small bar with Zoom +, Zoom −, Sound and Snapshot (when zoomed in, the arrows move the picture).
 - The overview plays each camera's sub stream; full screen plays the main stream.
 - **Lots of cameras:** a TV can only decode a limited number of live streams at once (Settings → Picture and tour → *Most cameras playing at once*, default 9). With more cameras than that, tiles show each camera's latest still picture. The live slots then work through them a few cameras at a time, refreshing each still. The camera you've selected is always live. With the default limit, 64 cameras each refresh about every 40 seconds. Up to 256 cameras fit on one screen; beyond that, Channel ± changes page.
-- Other remote keys: Channel ± changes page, Play/Pause starts the tour, Menu opens Settings.
+- Other remote keys: 1 to 9 open that camera, Channel ± changes page, Play/Pause starts the tour, Menu opens Settings.
+- **Night dimming** (off by default): Settings → Picture and tour → *Dim the screen at night* darkens the pictures between two hours you choose.
 - Reconnects on its own with back-off. A tile that drops shows "Reconnecting…" or "Offline" with the last time it was seen.
 - **Adding a recorder takes three fields**: IP (or pick it from the recorders found on the network), username, password. The app works out the brand, stream format, number of cameras and, on Reolink, the camera names.
 - **Set up from my phone**: Settings shows a QR code. Scan it with a phone on the same Wi-Fi and a setup page opens on the phone, where you can add recorders, type passwords, rename and arrange cameras, take backups and read the logs.
@@ -114,9 +115,9 @@ The app then works the rest out by itself:
 3. **ONVIF** on the usual ports (8000, 80, 8080, 8899, 2020): channel count and exact stream addresses, for any brand. Addresses are only used if they actually play.
 4. Otherwise it tries every known stream address format (Reolink, all the Provision variants, Hikvision, Dahua) until one plays, then counts the channels.
 
-A rejected password stops it straight away (one try), so it never locks the recorder's login. When it can't finish it says what to change, for example where to switch RTSP on for that brand.
+A rejected password stops it straight away (one try), so it never locks the recorder's login. The same goes for everyday use: one camera proves the login before the others use it, and a refused login isn't tried again for 5 minutes or until you change something. When it can't finish it says what to change, for example where to switch RTSP on for that brand.
 
-For a recorder that's already added, **Find cameras automatically** on its page runs the same thing again (for example after cameras are added to the recorder). **Advanced setup** still lets you pick the brand, preset and URL templates yourself:
+For a recorder that's already added, **Find cameras automatically** on its page runs the same thing again (for example after cameras are added to the recorder). A camera that happens to be unplugged at the time is kept. **Advanced setup** still lets you pick the brand, preset and URL templates yourself:
 
 | Field | Notes |
 |---|---|
@@ -205,6 +206,9 @@ The grid uses sub streams, which are almost always H.264. Full screen uses the m
 The app can pull layout, cameras and settings from a JSON file, so you can rearrange things without touching the TV. It checks on start-up and once a day, and applies the file only when it changes. A snapshot is taken before every change.
 
 - **Passwords are never in this file.** They stay encrypted on the TV (Android Keystore). Recorders are matched by `id`, or by host + username, so the password stays attached when names change.
+- **A password can't be redirected.** If the file moves a recorder (or one of its stream addresses) to somewhere outside your home network, the saved password is dropped and has to be typed again on the TV.
+- The address must be `https://`. Plain `http://` works only for a server on your own network. The GitHub token is only ever sent to GitHub.
+- Ids may use letters, numbers, `_`, `.`, `:` and `-`.
 - Only the sections present in the file are touched. A file with only `"settings": {"tourEnabled": true}` changes just that setting.
 - **This repo is public**, so don't put your home layout in it. Use a **secret Gist** and paste its *raw* URL into Settings → Help → Remote management → *Remote setup file URL* (or set it on the phone page's Settings tab). The default URL is `https://raw.githubusercontent.com/{owner}/{repo}/main/config.json`.
 
@@ -254,6 +258,7 @@ Everything is in plain sight under Settings. There's no PIN and nothing hidden.
 
 - **Status bar:** a slim red line at the bottom of the home screen, shown only when something is wrong, e.g. "3 cameras offline · Front door since 14:02". It's easy to read out over the phone.
 - **Support screen:** app version, each recorder's reachability, last update check, last error per camera, the TV's IP, and a recent-errors list that survives restarts.
+- **Dropouts:** Settings → Help → *Dropouts* (and the phone page's Logs tab) lists when each camera was off for a minute or more, how long for and why, for "it keeps going off at night". It only knows about the time the app was open.
 - **Send logs:** uploads the logs plus the config with passwords masked. It goes to a *secret* Gist if a GitHub token with `gist` scope is set, otherwise to a webhook URL if one is set, otherwise to an email app if the TV has one. The phone page's **Logs** tab can always copy them without any setup.
 - **Heartbeat** (optional, off by default): posts a short status (version, cameras online, last error) to a Gist or webhook at an interval you set (minimum 15 minutes).
 - **Message of the day:** `motd` in config.json shows a line at the top, e.g. "Cameras back on Friday".
@@ -274,16 +279,18 @@ Snapshots of the whole setup are taken automatically and silently:
 - before a remote config change
 - before a restore
 
-The last 10 automatic snapshots are kept; manual ones are kept separately. Under **Settings → Help → Backups** you can restore any of them (the current setup is saved first, so a restore can be undone), save one now, and export or import a JSON file. Passwords in snapshots stay encrypted with the TV's own key. Exported files contain no passwords, so after importing on another TV you re-type them once.
+The last 10 automatic snapshots are kept; manual ones are kept separately. Under **Settings → Help → Backups** you can restore any of them (the current setup is saved first, so a restore can be undone), save one now, and export or import a JSON file. Passwords in snapshots stay encrypted with the TV's own key. If the saved setup is ever damaged (a power cut at the wrong moment), the app goes back to the newest backup by itself.
+
+A downloaded backup only holds passwords in that encrypted form, which no other device can read, so after importing on another TV you re-type them once.
 
 ## Development and testing
 
 - `dev-stream.properties` (see the `.example`) puts a test stream URL in debug builds.
 - The emulator can't reach your LAN cameras directly. Run any RTSP server on the Mac and use host `10.0.2.2`. The emulator's own gRPC server takes `127.0.0.1:8554`, so use another port.
-- Unit tests cover URL templates and credential encoding, the ONVIF digest (with the spec test vector) and discovery against a mock server, camera sync, the remote-config merge (passwords kept), version comparison, and backup pruning and restore.
+- Unit tests cover URL templates and credential encoding, the ONVIF digest (with the spec test vector) and discovery against a mock server, camera sync, the remote-config merge (passwords kept), version comparison, backup pruning, restore and recovery, and the login guard. `SafetyTest` holds the checks for hostile input: setup files, recorder answers, ids and addresses.
 
 ## Privacy and security notes
 
 - NVR passwords are encrypted with an Android Keystore key (AES-GCM) and can't be exported. Every log line passes through a masker (URL credentials, `password=` values, auth headers and known secrets become `****`).
-- The phone setup server only runs while the QR screen is open. It answers only devices on the local network, and only with the one-time token from the QR code.
+- The phone setup server only runs while the QR screen is open. It answers only devices on the local network, and only with the one-time token from the QR code. Its Cameras tab shows each camera's latest picture, so you can tell which one you are renaming.
 - Cleartext HTTP is allowed because recorders on the LAN don't use HTTPS. GitHub traffic is HTTPS.

@@ -135,7 +135,7 @@ private class UrlSniffer(private val out: java.io.OutputStream) : java.io.Output
 /** A socket whose input goes through [RtspFixStream]. */
 class RtspFixSocket(private val stripAudio: Boolean = false) : Socket() {
     private val sniffer by lazy { UrlSniffer(super.getOutputStream()) }
-    private val fixed by lazy { RtspFixStream(super.getInputStream(), stripAudio) { sniffer.lastDescribe } }
+    private val fixed by lazy { RtspFixStream(java.io.BufferedInputStream(super.getInputStream(), 64 * 1024), stripAudio) { sniffer.lastDescribe } }
     override fun getInputStream(): InputStream = fixed
     override fun getOutputStream(): java.io.OutputStream = sniffer
 }

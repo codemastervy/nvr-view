@@ -5,6 +5,7 @@ import io.github.codemastervy.nvrview.data.AppJson
 import io.github.codemastervy.nvrview.data.AppLog
 import io.github.codemastervy.nvrview.data.ConfigStore
 import io.github.codemastervy.nvrview.model.AppConfig
+import io.github.codemastervy.nvrview.util.Safe
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -33,15 +34,19 @@ class Backups(private val dir: File, private val store: ConfigStore) {
 
     init { dir.mkdirs(); refresh() }
 
-    private fun file(id: String) = File(dir, "$id.json")
+    private fun file(id: String): File {
+        require(Safe.id(id)) { "Unknown backup" }
+        return File(dir, "$id.json")
+    }
 
     private fun refresh() {
         _list.value = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
-            .mapNotNull { f -> runCatching { AppJson.decodeFromString(Snapshot.serializer(), f.readText()).meta }.getOrNull() }
+            .mapNotNull { f -> runCatching { AppJson.decodeFromString(Snapshot.serializer(), f.readText()).meta }.getOrNull()?.takeIf { f.name == "${it.id}.json" } }
             .sortedByDescending { it.time }
     }
 
     var limit: Int = 10
+        set(v) { field = v.coerceAtLeast(1) }
 
     @Synchronized
     fun take(reason: String, kind: String, cfg: AppConfig = store.current): SnapshotMeta {
@@ -49,7 +54,7 @@ class Backups(private val dir: File, private val store: ConfigStore) {
         var id = "snap-$now"
         while (file(id).exists()) id += "x"
         val meta = SnapshotMeta(id, now, reason, kind)
-        file(id).writeText(AppJson.encodeToString(Snapshot.serializer(), Snapshot(meta, cfg)))
+        Safe.writeAtomically(file(id), AppJson.encodeToString(Snapshot.serializer(), Snapshot(meta, cfg)))
         AppLog.i("Backup", "Snapshot: $reason")
         prune()
         refresh()
@@ -81,8 +86,17 @@ class Backups(private val dir: File, private val store: ConfigStore) {
     fun import(json: String): SnapshotMeta {
         val cfg = runCatching { AppJson.decodeFromString(Snapshot.serializer(), json).config }
             .getOrElse { AppJson.decodeFromString(AppConfig.serializer(), json) }
-        return take("imported", "manual", cfg)
+        // An empty object also reads as a setup; restoring it would wipe everything.
+        require(cfg.nvrs.isNotEmpty() || cfg.cameras.isNotEmpty()) { "That file isn't a backup from this app." }
+        return take("imported", "manual", cfg.cleaned().requireSafeIds())
     }
 
     fun delete(id: String) { file(id).delete(); refresh() }
+
+    companion object {
+        /** The newest readable backup with a recorder in it, for when the saved setup is damaged. */
+        fun newestConfig(dir: File): AppConfig? = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
+            .mapNotNull { f -> runCatching { AppJson.decodeFromString(Snapshot.serializer(), f.readText()) }.getOrNull() }
+            .filter { it.config.nvrs.isNotEmpty() }.maxByOrNull { it.meta.time }?.config
+    }
 }

@@ -112,6 +112,8 @@ class StreamManager(
     private val _health = MutableStateFlow<Map<String, CameraHealth>>(emptyMap())
     val health: StateFlow<Map<String, CameraHealth>> = _health
     private val passwordCache = HashMap<String, String>()
+    val logins = LoginGuard()
+    val outages = io.github.codemastervy.nvrview.data.Outages(File(context.filesDir, "outages.json"))
     private val thumbDir = File(context.cacheDir, "thumbs").apply { mkdirs() }
     private val _thumbs = MutableStateFlow<Map<String, Long>>(emptyMap())
     /** Camera id -> time its still picture was last saved (screens redraw stills when this changes). */
@@ -119,7 +121,7 @@ class StreamManager(
 
     val activeCount: Int get() = entries.values.count { it.player != null || it.starting?.isActive == true }
 
-    fun thumbFile(cameraId: String) = File(thumbDir, "$cameraId.jpg")
+    fun thumbFile(cameraId: String) = File(thumbDir, "${cameraId.replace(Regex("[^A-Za-z0-9_-]"), "_")}.jpg")
 
     fun password(nvr: Nvr): String = passwordCache.getOrPut(nvr.id + "|" + nvr.passwordEnc) {
         SecretBox.decrypt(nvr.passwordEnc).also { Mask.register(it) }
@@ -179,7 +181,10 @@ class StreamManager(
     }
 
     /** Reload everything, e.g. after the config changed. */
-    fun restartAll() = entries.values.toList().forEach { restart(it, "config changed") }
+    fun restartAll() {
+        logins.reset()
+        entries.values.toList().forEach { it.status.update { s -> s.copy(attempt = 0) }; restart(it, "config changed") }
+    }
 
     fun restart(e: StreamEntry, why: String) {
         AppLog.i("Stream", "${e.key}: restart ($why)")
@@ -200,6 +205,15 @@ class StreamManager(
         }
         if (nvr.passwordEnc.isNotEmpty() && password(nvr).isEmpty()) {
             e.status.value = StreamStatus(LiveState.OFFLINE, ErrorText.NO_PASSWORD); markOffline(cam.id, ErrorText.NO_PASSWORD, null); return
+        }
+        // The recorder just refused this login: don't try again for every camera, or it locks the account.
+        val wait = logins.waitMs(nvr.id, nvr.passwordEnc)
+        if (wait > 0) {
+            markOffline(cam.id, ErrorText.AUTH, null)
+            e.status.update { it.copy(state = LiveState.OFFLINE, message = ErrorText.AUTH) }
+            e.retryJob?.cancel()
+            e.retryJob = scope.launch { delay(wait + 1000); if (e.refs > 0 && e.player == null && e.starting?.isActive != true) start(e) }
+            return
         }
         val cap = cfg.settings.decoderCap.coerceIn(1, 16)
         if (activeCount >= cap) {
@@ -229,25 +243,37 @@ class StreamManager(
                 return@launch
             }
             // Recorders that leave the codec setup data out of the SDP: read it from the stream once.
-            withContext(Dispatchers.IO) { prepareSdp(url) }
+            val refused = withContext(Dispatchers.IO) { prepareSdp(url, nvr) }
             if (e.refs == 0) return@launch
+            if (refused) { loginRefused(e, cam, nvr); return@launch }
             createPlayer(e, cam, url)
         }
     }
 
     private val sdpChecked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    /** Once per stream: if the SDP lacks codec setup data, read it from the video ([SpropProbe]). */
-    private fun prepareSdp(url: String) {
+    /** A wrong password: wait minutes, not seconds. */
+    private fun loginRefused(e: StreamEntry, cam: Camera, nvr: Nvr) {
+        AppLog.w("Stream", "${e.key}: the recorder refused the login")
+        markOffline(cam.id, ErrorText.AUTH, "RTSP 401")
+        scheduleRetry(e, ErrorText.AUTH, "RTSP 401", nvr, minDelayMs = LoginGuard.WAIT_MS)
+    }
+
+    /**
+     * Once per stream: if the SDP lacks codec setup data, read it from the video ([SpropProbe]).
+     * Returns true when the recorder refused the login.
+     */
+    private suspend fun prepareSdp(url: String, nvr: Nvr): Boolean {
         val key = SdpFixer.key(url)
-        if (key in sdpChecked) return
-        val d = io.github.codemastervy.nvrview.stream.RtspProbe.describe(url, 4000)
-        if (!d.ok) return
+        if (key in sdpChecked && logins.isProven(nvr.id, nvr.passwordEnc)) return false
+        val d = logins.check(nvr.id, nvr.passwordEnc) { io.github.codemastervy.nvrview.stream.RtspProbe.describe(url, 4000) }
+        if (!d.ok) return d.status == 401
         if (SpropProbe.needed(d.sdp)) {
             AppLog.i("Stream", "SDP has no codec setup data; reading it from the stream")
             SpropProbe.fetch(url)?.let { SdpFixer.learned[key] = it }
         }
         sdpChecked += key
+        return false
     }
 
     private fun hostPort(url: String): Pair<String, Int> = runCatching {
@@ -341,6 +367,7 @@ class StreamManager(
                 val plain = ErrorText.forPlayback(error)
                 val tech = ErrorText.technical(error)
                 AppLog.e("Stream", "${e.key} (${cam.name}): $tech")
+                if (plain == ErrorText.AUTH) { logins.result(nvr.id, nvr.passwordEnc, 401); sdpChecked.remove(SdpFixer.key(url)); loginRefused(e, cam, nvr); return }
                 markOffline(cam.id, plain, tech)
                 scheduleRetry(e, plain, tech, nvr)
             }
@@ -362,13 +389,13 @@ class StreamManager(
         e.player = null
     }
 
-    private fun scheduleRetry(e: StreamEntry, plain: String, tech: String?, nvr: Nvr) {
+    private fun scheduleRetry(e: StreamEntry, plain: String, tech: String?, nvr: Nvr, minDelayMs: Long = 0) {
         stop(e)
         val attempt = e.status.value.attempt + 1
-        val delayMs = min(30_000L, 1000L shl min(attempt - 1, 5))
+        val delayMs = maxOf(minDelayMs, min(30_000L, 1000L shl min(attempt - 1, 5)))
         e.status.update {
             it.copy(
-                state = if (attempt >= 4) LiveState.OFFLINE else LiveState.RECONNECTING,
+                state = if (attempt >= 4 || minDelayMs > 0) LiveState.OFFLINE else LiveState.RECONNECTING,
                 message = plain, technical = tech, attempt = attempt,
             )
         }
@@ -436,7 +463,7 @@ class StreamManager(
         scope.launch(Dispatchers.IO) {
             runCatching {
                 val scaled = Bitmap.createScaledBitmap(bmp, 480, (480 / (bmp.width.toFloat() / bmp.height)).toInt().coerceAtLeast(1), true)
-                val tmp = File(thumbDir, "${e.cameraId}.tmp")
+                val tmp = File(thumbDir, thumbFile(e.cameraId).name + ".tmp")
                 FileOutputStream(tmp).use { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }
                 tmp.renameTo(thumbFile(e.cameraId))
                 _thumbs.update { it + (e.cameraId to System.currentTimeMillis()) }
@@ -453,17 +480,20 @@ class StreamManager(
     }
 
     private fun markOnline(id: String) = _health.update { m ->
+        outages.online(id, System.currentTimeMillis())
         val old = m[id] ?: CameraHealth()
         val now = System.currentTimeMillis()
         m + (id to old.copy(online = true, since = if (old.online == true) old.since else now, lastSeen = now))
     }
 
     private fun markSeen(id: String) = _health.update { m ->
+        outages.online(id, System.currentTimeMillis())
         val old = m[id] ?: CameraHealth()
         m + (id to old.copy(lastSeen = System.currentTimeMillis(), online = true, since = if (old.online == true) old.since else System.currentTimeMillis()))
     }
 
     fun markOffline(id: String, plain: String, tech: String?) = _health.update { m ->
+        outages.offline(id, config.current.camera(id)?.name ?: id, plain, System.currentTimeMillis())
         val old = m[id] ?: CameraHealth()
         val now = System.currentTimeMillis()
         m + (id to old.copy(online = false, since = if (old.online == false) old.since else now, lastError = plain, lastTechnical = tech ?: old.lastTechnical))
@@ -472,6 +502,7 @@ class StreamManager(
     /** Result from a background probe of a camera that isn't on screen. */
     fun reportProbe(id: String, ok: Boolean, plain: String?, codec: String?) {
         if (entries.values.any { it.cameraId == id && it.player != null }) return
+        if (ok) outages.online(id, System.currentTimeMillis())
         if (ok) _health.update { m ->
             val old = m[id] ?: CameraHealth()
             val now = System.currentTimeMillis()
@@ -503,7 +534,6 @@ suspend fun StreamManager.probeOnIo(url: String) = withContext(Dispatchers.IO) {
     io.github.codemastervy.nvrview.stream.RtspProbe.describe(url)
 }
 
-/** RTSP sockets with a connect timeout, so a dead recorder can't hang the player for minutes. */
 /** Puts Android's software decoders first (fallback for streams a TV's hardware decoder rejects). */
 @UnstableApi
 object SoftwareFirstSelector : androidx.media3.exoplayer.mediacodec.MediaCodecSelector {

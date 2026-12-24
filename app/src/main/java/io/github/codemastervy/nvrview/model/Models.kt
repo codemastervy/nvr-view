@@ -65,7 +65,6 @@ data class Group(val id: String, val name: String, val order: Int = 0)
 data class LayoutPreset(
     val id: String,
     val name: String,
-    /** 1..4 → 1x1 .. 4x4. */
     /** Explicit cameras in order; empty means "all visible cameras" (optionally of [groupId]). */
     val cameraIds: List<String> = emptyList(),
     val groupId: String? = null,
@@ -100,7 +99,21 @@ data class Settings(
     val logsGistEnabled: Boolean = true,
     val motd: String = "",
     val deviceName: String = "Living room TV",
-)
+    /** How much darker the screen gets at night, in percent. 0 = off. */
+    val nightDim: Int = 0,
+    val nightFrom: Int = 22,
+    val nightTo: Int = 7,
+) {
+    fun isNight(hour: Int): Boolean = nightDim > 0 && nightFrom != nightTo &&
+        if (nightFrom < nightTo) hour in nightFrom until nightTo else hour >= nightFrom || hour < nightTo
+
+    /** Numbers a hand-written setup file can get wrong, pulled back into range. */
+    fun cleaned() = copy(
+        tourSeconds = tourSeconds.coerceIn(5, 3600), decoderCap = decoderCap.coerceIn(1, 16),
+        heartbeatMinutes = heartbeatMinutes.coerceIn(15, 7 * 1440), snapshotLimit = snapshotLimit.coerceIn(3, 50),
+        nightDim = nightDim.coerceIn(0, 90), nightFrom = nightFrom.coerceIn(0, 23), nightTo = nightTo.coerceIn(0, 23),
+    )
+}
 
 @Serializable
 data class AppConfig(
@@ -116,6 +129,24 @@ data class AppConfig(
     fun nvr(id: String) = nvrs.firstOrNull { it.id == id }
     fun camera(id: String) = cameras.firstOrNull { it.id == id }
     fun visibleCameras(): List<Camera> = cameras.filter { !it.hidden && nvr(it.nvrId) != null }.sortedBy { it.order }
+
+    /** Out-of-range numbers and repeated ids (which would crash the lists on screen) put right. */
+    fun cleaned() = copy(
+        nvrs = nvrs.distinctBy { it.id }.map { n ->
+            n.copy(rtspPort = n.rtspPort.takeIf { it in 1..65535 } ?: 554, onvifPort = n.onvifPort.takeIf { it in 1..65535 } ?: 80, channels = n.channels.coerceIn(1, 128))
+        },
+        cameras = cameras.distinctBy { it.id },
+        groups = groups.distinctBy { it.id },
+        layouts = layouts.distinctBy { it.id },
+        settings = settings.cleaned(),
+    )
+
+    /** For setups that come from outside: ids are used in file names and on the phone page. */
+    fun requireSafeIds(): AppConfig {
+        val bad = (nvrs.map { it.id } + cameras.map { it.id } + groups.map { it.id } + layouts.map { it.id }).firstOrNull { !io.github.codemastervy.nvrview.util.Safe.id(it) }
+        require(bad == null) { "The setup has an id that can't be used: \"${bad?.take(40)}\". Use letters, numbers and dashes." }
+        return this
+    }
 
     /** Copy safe to export / show: no passwords, no secrets. */
     fun withoutSecrets() = copy(nvrs = nvrs.map { it.copy(passwordEnc = "") }, secretsEnc = emptyMap())

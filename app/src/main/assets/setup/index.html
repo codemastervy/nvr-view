@@ -33,6 +33,7 @@
   h2 { font-size:17px; margin:18px 0 6px; }
   .cam { display:grid; grid-template-columns: 1fr auto; gap:6px; }
   .chip { display:inline-block; margin:4px 6px 0 0; padding:6px 10px; font-size:14px; }
+  .still { display:block; width:100%; max-width:240px; border-radius:4px; margin-bottom:8px; }
   .chip small { opacity:.7; }
 </style>
 </head>
@@ -66,7 +67,9 @@
   </section>
 
   <section id="cams">
+    <p id="camSummary"></p>
     <p class="dim">Changes save as soon as you change a field. The TV updates straight away.</p>
+    <input id="camFind" type="search" placeholder="Find a camera by name, room or recorder" oninput="filterCams()" style="display:none">
     <div id="camList"></div>
   </section>
 
@@ -104,6 +107,11 @@
       <textarea id="logs" style="display:none" readonly></textarea>
     </div>
     <div class="card">
+      <h2>Dropouts</h2>
+      <p class="dim">Times a camera was off for a minute or more while the TV app was open.</p>
+      <div id="outages"></div>
+    </div>
+    <div class="card">
       <h2>Last snapshot from the TV</h2>
       <img id="shot" style="max-width:100%; border-radius:8px; display:none">
       <button onclick="loadShot()">Show</button>
@@ -120,7 +128,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 function toast(t, bad) { const m = $('msg'); m.textContent = t; m.style.borderColor = bad ? 'var(--bad)' : 'var(--acc)'; m.style.display = 'block'; clearTimeout(m._t); m._t = setTimeout(() => m.style.display = 'none', 4000); }
 
 async function api(path, body) {
-  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Token': T, 'Content-Type': 'application/json; charset=utf-8' }, body: body ? JSON.stringify(body) : undefined });
+  let r;
+  try { r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Token': T, 'Content-Type': 'application/json; charset=utf-8' }, body: body ? JSON.stringify(body) : undefined }); }
+  catch (e) { toast("The TV didn't answer. Keep “Set up from my phone” open on the TV and stay on the same Wi-Fi.", true); throw e; }
   if (r.status === 401) { document.body.innerHTML = '<main><h1>Page expired</h1><p>Open “Set up from my phone” on the TV and scan the new QR code.</p></main>'; throw new Error('expired'); }
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json() : await r.text();
@@ -155,8 +165,9 @@ function render(state) {
   $('camList').innerHTML = [...c.cameras].sort((a, b) => a.order - b.order).map(cam => {
     const n = c.nvrs.find(x => x.id === cam.nvrId); const h = S.health[cam.id] || {};
     const st = h.online === true ? '<span class=ok>online</span>' : h.online === false ? `<span class=bad>offline</span> ${esc(h.error)}` : 'not checked';
-    return `<div class="card"><div class="cam"><div><input value="${esc(cam.name)}" onchange="setCam('${cam.id}', {name:this.value})"></div>
-      <div class="row"><button onclick="move('${cam.id}',-1)">↑</button><button onclick="move('${cam.id}',1)">↓</button></div></div>
+    const room = c.groups.find(g => g.id === cam.groupId);
+    return `<div class="card camcard" data-find="${esc([cam.name, room && room.name, n && n.name].filter(Boolean).join(' ').toLowerCase())}">${S.stills[cam.id] ? `<img class="still" alt="Latest picture from ${esc(cam.name)}" data-still="${esc(cam.id)}" data-at="${S.stills[cam.id]}">` : ''}<div class="cam"><div><input aria-label="Camera name" value="${esc(cam.name)}" onchange="setCam('${cam.id}', {name:this.value})"></div>
+      <div class="row"><button aria-label="Move up" onclick="move('${cam.id}',-1)">↑</button><button aria-label="Move down" onclick="move('${cam.id}',1)">↓</button></div></div>
       <div class="dim">${esc(n ? n.name : '?')} · channel ${cam.channel} · ${st} ${h.codec ? '· ' + esc(h.codec) : ''} ${h.resolution ? '· ' + esc(h.resolution) : ''}</div>
       <div class="row" style="margin-top:6px">
         <label style="margin:0"><input type="checkbox" ${cam.hidden ? '' : 'checked'} onchange="setCam('${cam.id}', {hidden:!this.checked})">Show</label>
@@ -171,11 +182,29 @@ function render(state) {
       <div class="row" style="margin-top:8px"><button onclick="testCam('${cam.id}','sub',this)">Test sub</button><button onclick="testCam('${cam.id}','main',this)">Test main</button><span class="dim grow" id="t-${cam.id}"></span></div>
     </div>`;
   }).join('') || '<p class="dim">Add a recorder first; its cameras appear here.</p>';
+  const shown = c.cameras.filter(x => !x.hidden), off = shown.filter(x => S.health[x.id]?.online === false);
+  $('camSummary').innerHTML = !shown.length ? '' : off.length ? `<span class=bad>${off.length} of ${shown.length} offline:</span> ${esc(off.map(x => x.name).join(', '))}`
+    : shown.every(x => S.health[x.id]?.online) ? `<span class=ok>All ${shown.length} cameras are working.</span>` : `${shown.filter(x => S.health[x.id]?.online).length} of ${shown.length} checked and working.`;
+  $('camFind').style.display = c.cameras.length > 6 ? 'block' : 'none'; filterCams(); loadStills();
+  $('outages').innerHTML = (S.outages || []).map(o => `<p><b>${esc(o.name)}</b> ${new Date(o.start).toLocaleString()} · ${o.length ? esc(o.length) : '<span class=bad>still off</span>'}<br><span class=dim>${esc(o.reason)}</span></p>`).join('') || '<p class="dim">None recorded.</p>';
   // Rooms
   $('roomList').innerHTML = c.groups.map(g => `<div class="card row"><input class="grow" value="${esc(g.name)}" onchange="renameRoom('${g.id}', this.value)">
     <span class="dim">${c.cameras.filter(x => x.groupId === g.id).length} cam(s)</span><button class="d" onclick="delRoom('${g.id}')">Delete</button></div>`).join('') || '<p class="dim">No rooms yet.</p>';
   renderSettings();
   $('tokState').innerHTML = S.hasGithubToken ? '<span class=ok>A token is saved.</span>' : 'No token saved.';
+}
+
+function filterCams() { const q = $('camFind').value.trim().toLowerCase(); document.querySelectorAll('.camcard').forEach(d => d.style.display = d.dataset.find.includes(q) ? '' : 'none'); }
+// The key goes in a header, not the picture's address, so the pictures are fetched by hand and kept until they change.
+const stills = {};
+async function loadStills() {
+  for (const img of document.querySelectorAll('img[data-still]')) {
+    const id = img.dataset.still, at = img.dataset.at;
+    if (!stills[id] || stills[id].at !== at) {
+      try { const r = await fetch('/api/still?id=' + encodeURIComponent(id), { headers: { 'X-Token': T } }); if (!r.ok) continue; if (stills[id]) URL.revokeObjectURL(stills[id].url); stills[id] = { at, url: URL.createObjectURL(await r.blob()) }; } catch (e) { return; }
+    }
+    img.src = stills[id].url;
+  }
 }
 
 const brandLabel = (b) => (S.brands.find(x => x.id === b) || {}).label || b;
@@ -257,13 +286,14 @@ async function testCam(id, kind, btn) {
 }
 async function addRoom() { const n = $('newRoom').value.trim(); if (!n) return; const g = S.config.groups.concat([{ id: 'grp-' + Math.random().toString(16).slice(2, 10), name: n, order: S.config.groups.length }]); render(await api('/api/groups', { groups: g })); $('newRoom').value = ''; }
 async function renameRoom(id, name) { render(await api('/api/groups', { groups: S.config.groups.map(g => g.id === id ? Object.assign({}, g, { name }) : g) })); }
-async function delRoom(id) { render(await api('/api/groups', { groups: S.config.groups.filter(g => g.id !== id) })); }
+async function delRoom(id) { if (!confirm('Delete this room? The cameras stay.')) return; render(await api('/api/groups', { groups: S.config.groups.filter(g => g.id !== id) })); }
 
 const SETTINGS = [
   ['deviceName', 'TV name (shown in logs/heartbeat)', 'text'],
   ['tourEnabled', 'Start with tour on', 'bool'], ['tourSeconds', 'Tour interval (seconds)', 'num'],
   ['decoderCap', 'Most cameras playing at once', 'num'], ['crop', 'Fill tiles (crop)', 'bool'],
   ['showClock', 'Clock', 'bool'], ['showNames', 'Camera names', 'bool'], ['showStats', 'Network info', 'bool'], ['showStatusBanner', 'Status banner', 'bool'],
+  ['nightDim', 'Dim the screen at night (percent, 0 = off)', 'num'], ['nightFrom', 'Night starts (hour, 0-23)', 'num'], ['nightTo', 'Night ends (hour, 0-23)', 'num'],
   ['updateOwner', 'Update repo owner (blank = default)', 'text'], ['updateRepo', 'Update repo name (blank = default)', 'text'],
   ['checkUpdatesOnLaunch', 'Check for updates on launch', 'bool'], ['autoUpdate', 'Download updates automatically', 'bool'], ['includePrereleases', 'Include pre-releases', 'bool'],
   ['remoteConfigEnabled', 'Use remote setup file', 'bool'], ['remoteConfigUrl', 'Remote setup file URL (blank = repo config.json)', 'text'],
@@ -283,7 +313,9 @@ function renderSettings() {
 }
 async function setS(patch) { render(await api('/api/settings', { settings: patch })); toast('Saved'); }
 async function saveTok(remove) { render(await api('/api/secrets', { githubToken: remove ? '' : $('tok').value })); $('tok').value = ''; toast(remove ? 'Token removed' : 'Token saved (encrypted on the TV)'); }
-async function importCfg(inp) { const txt = await inp.files[0].text(); render(await api('/api/import', { config: JSON.parse(txt) })); toast('Setup imported. A backup was taken first.'); }
+// Reads a chosen file as JSON. The field is emptied so the same file can be picked again after a mistake.
+async function readJson(inp) { const f = inp.files[0]; if (!f) return null; try { return JSON.parse(await f.text()); } catch (e) { toast("That file isn't a setup file from this app.", true); return null; } finally { inp.value = ''; } }
+async function importCfg(inp) { const config = await readJson(inp); if (!config) return; render(await api('/api/import', { config })); toast('Setup imported. A backup was taken first.'); }
 
 async function loadSnaps() {
   const list = await api('/api/backups');
@@ -292,7 +324,7 @@ async function loadSnaps() {
 }
 async function takeSnap() { await api('/api/backups/take', {}); loadSnaps(); toast('Backup saved'); }
 async function restoreSnap(id) { if (!confirm('Restore this backup? The current setup is backed up first, so you can undo.')) return; await api('/api/backups/restore', { id }); render(await api('/api/state')); loadSnaps(); toast('Restored'); }
-async function importSnap(inp) { await api('/api/backups/import', { snapshot: JSON.parse(await inp.files[0].text()) }); loadSnaps(); toast('Backup added to the list. Press Restore to use it.'); }
+async function importSnap(inp) { const snapshot = await readJson(inp); if (!snapshot) return; await api('/api/backups/import', { snapshot }); loadSnaps(); toast('Backup added to the list. Press Restore to use it.'); }
 
 async function showLogs() { const t = $('logs'); t.value = await api('/api/logs'); t.style.display = 'block'; }
 async function copyLogs() { const txt = await api('/api/logs'); try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch (e) { $('logs').value = txt; $('logs').style.display = 'block'; $('logs').select(); toast('Select and copy the text below'); } }
