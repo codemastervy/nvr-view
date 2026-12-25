@@ -74,6 +74,17 @@ class SafetyTest {
         assertNull(c.onvifMainUri); assertEquals("rtsp://192.168.1.20/1", c.onvifSubUri)
     }
 
+    @Test fun editingACameraKeepsThePasswordAtHomeToo() {
+        val nvr = Nvr(id = "n1", name = "", host = "192.168.1.10", username = "admin")
+        val was = Camera(id = "c1", nvrId = "n1", channel = 1, name = "Gate", onvifMainUri = "rtsp://old.example/1")
+        val cfg = AppConfig(nvrs = listOf(nvr), cameras = listOf(was))
+        fun edit(uri: String?) = RemoteMerge.safeStreams(cfg, was.copy(onvifMainUri = uri, name = "Front"), was)
+        assertNull(edit("rtsp://evil.com/1").onvifMainUri)
+        assertEquals("rtsp://192.168.1.20/1", edit("rtsp://192.168.1.20/1").onvifMainUri)
+        assertEquals("rtsp://old.example/1", edit("rtsp://old.example/1").onvifMainUri)   // already set on the TV
+        assertEquals("Front", edit(null).name)
+    }
+
     @Test fun badSetupFilesAreRefusedOrRepaired() {
         assertThrows(IllegalArgumentException::class.java) { merge("""{"groups":[{"id":"x'); alert(1)//","name":"Yard"}]}""") }
         assertThrows(IllegalArgumentException::class.java) { merge("""{"cameras":[{"id":"../../x","nvrId":"n1","channel":1,"name":"a"}]}""") }

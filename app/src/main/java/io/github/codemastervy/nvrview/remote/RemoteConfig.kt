@@ -52,10 +52,7 @@ object RemoteMerge {
         remote["cameras"]?.let { el ->
             val incoming = AppJson.decodeFromJsonElement(ListSerializer(Camera.serializer()), el)
             cfg = cfg.copy(cameras = incoming.mapIndexed { i, c ->
-                val host = cfg.nvr(c.nvrId)?.host ?: ""
-                val mine = local.camera(c.id)
-                fun ok(uri: String?, was: String?) = uri?.takeIf { it.isBlank() || it == was || Safe.mayGetPassword(Safe.hostOf(it), host) }
-                c.copy(order = if (c.order == 0 && i > 0) i else c.order, onvifMainUri = ok(c.onvifMainUri, mine?.onvifMainUri), onvifSubUri = ok(c.onvifSubUri, mine?.onvifSubUri))
+                safeStreams(cfg, c, local.camera(c.id)).copy(order = if (c.order == 0 && i > 0) i else c.order)
             })
         }
         remote["groups"]?.let { cfg = cfg.copy(groups = AppJson.decodeFromJsonElement(ListSerializer(Group.serializer()), it)) }
@@ -67,6 +64,13 @@ object RemoteMerge {
         }
         remote["motd"]?.let { cfg = cfg.copy(settings = cfg.settings.copy(motd = (it as? JsonPrimitive)?.contentOrNull ?: "")) }
         return cfg.cleaned().requireSafeIds()
+    }
+
+    /** Drops a camera's own stream addresses if they would send the recorder's password somewhere else. */
+    fun safeStreams(cfg: AppConfig, cam: Camera, was: Camera?): Camera {
+        val host = cfg.nvr(cam.nvrId)?.host ?: ""
+        fun ok(uri: String?, old: String?) = uri?.takeIf { it.isBlank() || it == old || Safe.mayGetPassword(Safe.hostOf(it), host) }
+        return cam.copy(onvifMainUri = ok(cam.onvifMainUri, was?.onvifMainUri), onvifSubUri = ok(cam.onvifSubUri, was?.onvifSubUri))
     }
 
     /**

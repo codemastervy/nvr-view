@@ -154,7 +154,7 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
         }
         "/api/camera" -> {
             val cam = AppJson.decodeFromJsonElement(Camera.serializer(), body(s).need("camera"))
-            update { NvrOps.updateCamera(it, cam) }
+            update { NvrOps.updateCamera(it, RemoteMerge.safeStreams(it, cam, it.camera(cam.id))) }
             event("Updated camera ${cam.name}")
             json(state())
         }
@@ -191,7 +191,7 @@ class SetupServer(private val app: NvrViewApp, port: Int) : NanoHTTPD(port) {
             val patch = body(s).need("settings").jsonObject
             update { c ->
                 val cur = AppJson.encodeToJsonElement(Settings.serializer(), c.settings).jsonObject
-                c.copy(settings = AppJson.decodeFromJsonElement(Settings.serializer(), JsonObject(cur + patch)))
+                c.copy(settings = AppJson.decodeFromJsonElement(Settings.serializer(), JsonObject(cur + patch)).cleaned())
             }
             Schedules.apply(app)
             event("Settings updated")
